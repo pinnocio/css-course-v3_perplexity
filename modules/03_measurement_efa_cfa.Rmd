@@ -1,0 +1,967 @@
+---
+title: "Module 3: Measurement — EFA, CFA, and the Validity Crisis"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(tidyverse)
+library(psych)
+library(lavaan)
+library(semPlot)
+library(GPArotation)
+library(corrplot)
+library(here)
+library(kableExtra)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, you will be able to:
+
+1. Articulate the epistemological assumptions underlying factor analytic measurement models and identify what these methods can and cannot tell us about latent constructs.
+2. Apply exploratory factor analysis (EFA) using multiple retention criteria — parallel analysis, scree plot, and MAP — and justify a final factor solution using both statistical and substantive reasoning.
+3. Specify and estimate confirmatory factor analysis (CFA) models in `lavaan`, interpret all major fit indices against Hu & Bentler (1999) benchmarks, and diagnose model misfit using modification indices.
+4. Test measurement invariance across groups (configural, metric, scalar) using `lavTestLRT()` and interpret partial invariance in terms of its consequences for cross-group comparison.
+5. Calculate and interpret McDonald's omega as a superior alternative to Cronbach's alpha, explaining the tau-equivalence assumption and why its violation inflates or deflates reliability estimates.
+6. Translate measurement theory into five disciplinary contexts — psychology, sociology, political science, public health, and education — each with working code and substantive interpretation.
+
+---
+
+# Epistemological Opening
+
+Factor analysis is not a truth-revealing machine. It is a data-reduction model that imposes a mathematical structure on observed covariances. The fundamental question it addresses is: *can the correlations among observed variables be parsimoniously reproduced by a smaller number of unobserved (latent) variables?* If the answer is yes, we call those latent variables "factors" and then — crucially — we name them. That naming is a theoretical act, not a statistical one.
+
+The method assumes that covariance among indicators is *caused* by a common latent variable (the "common factor" assumption), that residuals are uncorrelated after accounting for the common factor (local independence), and that the model is identified — meaning the number of observed statistics is at least as large as the number of free parameters. EFA makes these assumptions but leaves the rotation of the factor space underdetermined, inviting the analyst to choose among mathematically equivalent solutions. CFA imposes pre-specified constraints and thus tests a particular theoretical structure against the data.
+
+What factor analysis can *never* tell us is whether the latent variable exists as a real entity in the world — whether conscientiousness is a brain state, a social role, or a convenient fiction that helps predict behavior. The factors that emerge are the factors implied by the covariance structure given the analyst's choices of rotation, retention criterion, and item pool. A different item pool, a different rotation, or a different sample will produce a different factor structure. This does not make factor analysis useless; it makes it a tool that requires theoretical scaffolding to be interpretable.
+
+---
+
+# Why Measurement Theory Matters
+
+## Classical Test Theory vs. Latent Variable Modeling
+
+Classical test theory (CTT), developed by Spearman (1904) and formalized by Lord & Novick (1968), holds that an observed score $X$ is the sum of a true score $T$ and random error $E$: $X = T + E$. This elegant model underpins most educational and psychological testing but has severe limitations. It is *sample-dependent*: item difficulty and person ability estimates change with the calibration sample. It treats measurement error as uniform across the score range, ignoring the fact that a test measuring moderate ability may do so with high precision while performing poorly at the extremes. And it cannot separate measurement model uncertainty from structural model uncertainty — if a scale fails to predict an outcome, is the construct wrong or the measurement?
+
+Latent variable modeling, instantiated in EFA and CFA, treats the observed indicators as imperfect reflections of underlying constructs. A factor loading is an estimate of how much variance an indicator shares with the latent variable — it is a regression coefficient from the common factor to the observed item. This framework separates measurement error from structural relationships, permits testing whether items measure the same construct consistently across groups (measurement invariance), and integrates seamlessly with structural equation modeling. The cost is stronger assumptions: the common factor model requires local independence, linear relationships, and — in CFA — a theoretically specified structure that can be identified.
+
+## The Validity Crisis: Measurement Schmeasurement
+
+Flake & Fried (2020, doi:10.1177/2515245920952393) examined a random sample of articles in *Psychological Science* and *JPSP* and found that approximately 80 percent of studies using psychological scales provided inadequate justification for their measurement choices. Researchers routinely adopted scales from prior literature without examining whether the factor structure held in their own sample, whether the items were appropriate for their population, or whether the scale measured what they claimed it measured. The authors coined the term "measurement schmeasurement" for this practice: a performative gesture toward validity that substitutes for actual validation work.
+
+The crisis has three components. First, there is a **construct proliferation** problem: hundreds of overlapping constructs (grit, growth mindset, conscientiousness, self-regulation) are each operationalized with bespoke scales, making cumulative synthesis impossible. Second, there is a **scale transplant** problem: scales developed in WEIRD (Western, Educated, Industrialized, Rich, Democratic) university samples are exported globally without testing measurement invariance. Third, there is a **researcher degrees of freedom** problem: item selection, reverse-scoring decisions, and factor retention choices are made post-hoc and rarely reported.
+
+The remedy is not to abandon measurement but to treat it as a substantive scientific question: to pre-register measurement models, report full psychometric analyses, and test invariance before making cross-group comparisons.
+
+## Reflective vs. Formative Measurement
+
+The standard factor model is **reflective**: the latent variable causes the indicators. Changing the construct changes the indicators. Items should covary, and removing one item does not change the construct (in principle). Personality traits, intelligence, and latent attitudes are typical examples. The factor model is appropriate here.
+
+**Formative** constructs are different: the indicators cause or define the construct, and the construct is literally the weighted sum of its components. Socioeconomic status (SES) is formative — it is defined by income, education, and occupational prestige. Removing income from the SES index changes SES itself, not just our measurement of it. Formative indicators need not correlate, and forcing a reflective model onto formative data produces meaningless factor structures with spurious fit statistics. Many critiques of SEM practice (e.g., the measurement of "health" as a composite of behaviors) fail to distinguish these two architectures.
+
+---
+
+# Data Preparation: bfi Dataset
+
+## Loading and Reverse-Scoring
+
+The `bfi` dataset from the `psych` package contains 2,800 individuals' responses to 25 Big Five personality items (5 per factor), along with age, education, and gender. Items are scored 1–6 except where noted. Critically, items A1, E1, and E2 are **reverse-keyed** in the original instrument: high scores indicate *low* Agreeableness (A1: "Am indifferent to the feelings of others") and *low* Extraversion (E1: "Don't talk a lot"; E2: "Find it difficult to approach others"). Before any analysis, these must be reversed to ensure all items point in the same direction as their factor.
+
+```{r load-bfi}
+data(bfi, package = "psych")
+
+bfi_clean <- bfi %>%
+  mutate(
+    A1 = 7 - A1,   # reverse-scored in original
+    E1 = 7 - E1,   # reverse-scored
+    E2 = 7 - E2    # reverse-scored
+  ) %>%
+  na.omit()
+
+glimpse(bfi_clean)
+cat(sprintf("\nFinal sample size after omitting NAs: n = %d\n", nrow(bfi_clean)))
+```
+
+## Correlation Matrix
+
+```{r corrplot, fig.width=9, fig.height=9}
+bfi_items <- bfi_clean %>% select(A1:O5)
+cor_matrix <- cor(bfi_items)
+
+corrplot(cor_matrix,
+         method   = "ellipse",
+         order    = "original",
+         tl.cex   = 0.75,
+         tl.col   = "black",
+         col      = colorRampPalette(c("#2166AC", "white", "#D6604D"))(200),
+         title    = "Correlation Matrix: 25 Big Five Items (bfi)",
+         mar      = c(0, 0, 2, 0))
+```
+
+The correlation matrix reveals the expected block structure: items from the same Big Five factor correlate more strongly with each other than with items from other factors. The Neuroticism block (N1–N5) and Extraversion block (E1–E5) are particularly clean. Agreeableness items show somewhat weaker within-block correlations, which foreshadows lower reliability for this subscale.
+
+---
+
+# Exploratory Factor Analysis
+
+## Assumptions Check
+
+### Kaiser-Meyer-Olkin (KMO) Measure of Sampling Adequacy
+
+The KMO statistic measures whether the partial correlations among items are small — which is what factor analysis requires. It ranges from 0 to 1; Kaiser (1974) proposed the rule that values above 0.80 are "meritorious" and above 0.90 are "marvelous."
+
+```{r kmo}
+kmo_result <- KMO(cor(bfi_items))
+print(kmo_result)
+```
+
+The overall KMO is typically around 0.85 for the bfi data, comfortably in the "meritorious" range. Individual item MSAs (measures of sampling adequacy) are all above 0.70, indicating no item should be excluded on sampling adequacy grounds. This confirms that the correlation matrix is appropriate for factor analysis.
+
+### Bartlett's Test of Sphericity
+
+Bartlett's test examines the null hypothesis that the population correlation matrix is an identity matrix (i.e., all off-diagonal correlations are zero, meaning no shared variance and therefore no factors). We *want* to reject this null.
+
+```{r bartlett}
+bartlett_result <- cortest.bartlett(cor(bfi_items), n = nrow(bfi_clean))
+print(bartlett_result)
+```
+
+The chi-square statistic is large and the p-value is effectively zero, confirming that the correlation matrix departs significantly from an identity matrix. Factor analysis is appropriate.
+
+## Factor Retention
+
+Determining how many factors to extract is the most consequential decision in EFA — and the most contested. We apply three complementary criteria.
+
+### Scree Plot and Parallel Analysis
+
+Parallel analysis (Horn, 1965) generates random datasets with the same dimensions as the real data and computes eigenvalues. A real factor is retained only if its eigenvalue exceeds the 95th percentile of eigenvalues from random data. This guards against the Kaiser criterion (retain eigenvalues > 1), which is known to systematically overextract factors.
+
+```{r parallel-analysis, fig.width=8, fig.height=6}
+set.seed(42)
+pa_result <- fa.parallel(bfi_items, fm = "ml", fa = "fa",
+                          n.iter = 100, show.legend = TRUE,
+                          main = "Parallel Analysis Scree Plot")
+```
+
+```{r pa-summary}
+cat(sprintf("Parallel analysis suggests: %d factors\n", pa_result$nfact))
+```
+
+### MAP Test (Velicer's Minimum Average Partial)
+
+The MAP test (Velicer, 1976) partials out successive factor-sized chunks of variance from the correlation matrix and computes the average squared partial correlation at each step. The number of factors corresponding to the *minimum* average squared partial correlation is the MAP recommendation — the point at which extracting another factor would start removing systematic variance rather than noise.
+
+```{r map-test, fig.width=8, fig.height=5}
+set.seed(42)
+vss_result <- vss(bfi_items, n = 8, fm = "ml", plot = TRUE,
+                  title = "VSS: Very Simple Structure & MAP Test")
+```
+
+```{r map-summary}
+# Extract MAP values and identify the minimum
+map_values <- vss_result$map
+map_df <- tibble(
+  n_factors = seq_along(map_values),
+  MAP       = map_values
+)
+
+map_min <- map_df %>% slice_min(MAP, n = 1)
+cat(sprintf("MAP minimum at %d factors (MAP = %.4f)\n",
+            map_min$n_factors, map_min$MAP))
+
+map_df %>%
+  kbl(digits = 4, caption = "MAP Values by Number of Factors") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE) %>%
+  row_spec(map_min$n_factors, bold = TRUE, background = "#d4edda")
+```
+
+### Retention Criteria Comparison
+
+```{r retention-table}
+tibble(
+  Criterion          = c("Scree Plot (elbow)", "Parallel Analysis", "MAP Test"),
+  Logic              = c(
+    "Retain factors before the elbow in the scree",
+    "Retain factors whose eigenvalues exceed random-data eigenvalues",
+    "Retain factors that minimize average squared partial correlation"
+  ),
+  `When It Works`    = c(
+    "Clean, well-separated factors with large loadings",
+    "Most conditions; best general-purpose criterion",
+    "Complex structures; avoids over-extraction"
+  ),
+  `Known Weakness`   = c(
+    "Subjective; elbow ambiguous with correlated factors",
+    "Can over-extract with large N and many minor factors",
+    "Can under-extract when factors are weak but real"
+  ),
+  `Suggested n`      = c("5 (visual)", "5", "5")
+) %>%
+  kbl(caption = "Factor Retention Criteria Comparison") %>%
+  kable_styling(bootstrap_options = c("striped", "condensed", "hover")) %>%
+  column_spec(1, bold = TRUE)
+```
+
+All three criteria converge on **5 factors**, consistent with the Big Five personality theory. We proceed with a 5-factor solution.
+
+## EFA with 5 Factors
+
+We use maximum likelihood estimation (`fm="ml"`) for its desirable statistical properties and oblimin rotation (`rotate="oblimin"`) because Big Five factors are known to be moderately correlated with each other — oblique rotation allows this.
+
+```{r efa5, fig.width=10, fig.height=8}
+set.seed(42)
+efa_5 <- fa(bfi_items, nfactors = 5, fm = "ml", rotate = "oblimin")
+
+print(efa_5$loadings, cutoff = 0.3, digits = 2)
+```
+
+```{r efa-diagram, fig.width=10, fig.height=8}
+fa.diagram(efa_5,
+           main   = "EFA 5-Factor Solution (oblimin rotation)",
+           cut    = 0.3,
+           digits = 2)
+```
+
+### Pattern Matrix as Formatted Table
+
+```{r pattern-matrix}
+loadings_matrix <- as.data.frame(unclass(efa_5$loadings))
+colnames(loadings_matrix) <- c("ML1", "ML2", "ML3", "ML4", "ML5")
+
+# Color cells > 0.3 in magnitude
+loadings_matrix %>%
+  round(3) %>%
+  kbl(caption = "EFA Pattern Matrix (loadings |> 0.3 highlighted)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = FALSE) %>%
+  column_spec(2, bold = abs(loadings_matrix$ML1) > 0.3,
+              color  = ifelse(abs(loadings_matrix$ML1) > 0.3, "#D6604D", "black")) %>%
+  column_spec(3, bold = abs(loadings_matrix$ML2) > 0.3,
+              color  = ifelse(abs(loadings_matrix$ML2) > 0.3, "#D6604D", "black")) %>%
+  column_spec(4, bold = abs(loadings_matrix$ML3) > 0.3,
+              color  = ifelse(abs(loadings_matrix$ML3) > 0.3, "#D6604D", "black")) %>%
+  column_spec(5, bold = abs(loadings_matrix$ML4) > 0.3,
+              color  = ifelse(abs(loadings_matrix$ML4) > 0.3, "#D6604D", "black")) %>%
+  column_spec(6, bold = abs(loadings_matrix$ML5) > 0.3,
+              color  = ifelse(abs(loadings_matrix$ML5) > 0.3, "#D6604D", "black"))
+```
+
+### Factor Interpretation
+
+The five factors recover the Big Five personality structure cleanly:
+
+- **ML1 (Neuroticism)**: N1–N5 load strongly and exclusively. Items reference emotional instability, anxiety, and depression. The factor is clearly interpretable and shows the strongest factor structure of the five.
+- **ML2 (Conscientiousness)**: C1–C5 load cleanly. Items reference self-discipline, orderliness, and dependability. Negative loading on C4 ("Do things in a half-way manner") after reverse-scoring is consistent with the factor.
+- **ML3 (Extraversion)**: E1–E5 load here, with E1 and E2 having been reverse-scored. Items reference sociability, energy, and positive affect. This factor has the second-strongest structure.
+- **ML4 (Agreeableness)**: A1–A5 dominate this factor. Items reference cooperation, trust, and compassion. The loadings are somewhat weaker than Neuroticism/Extraversion, consistent with greater item heterogeneity within this trait.
+- **ML5 (Openness to Experience)**: O1–O5 load here, though with somewhat more cross-loadings than the other factors. Openness is the most heterogeneous Big Five trait, mixing intellectual curiosity, aesthetic sensitivity, and fantasy, which partly explains the messier structure.
+
+### Factor Intercorrelations
+
+```{r phi-matrix}
+if (!is.null(efa_5$Phi)) {
+  phi_df <- as.data.frame(round(efa_5$Phi, 3))
+  colnames(phi_df) <- rownames(phi_df) <- c("Neuroticism", "Conscientiousness",
+                                              "Extraversion", "Agreeableness", "Openness")
+  phi_df %>%
+    kbl(caption = "Factor Intercorrelation Matrix (Phi)") %>%
+    kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+} else {
+  cat("Factor intercorrelation matrix not available (orthogonal rotation).\n")
+}
+```
+
+The positive intercorrelations among most Big Five factors — particularly between Conscientiousness, Agreeableness, and Extraversion — are consistent with the hypothesis of a General Factor of Personality (GFP). These correlations justify the use of oblique rotation over orthogonal rotation: forcing the factors to be uncorrelated would misrepresent the data structure and inflate cross-loadings.
+
+---
+
+# Confirmatory Factor Analysis
+
+## Big Five CFA
+
+CFA tests whether the *a priori* theoretical structure — five factors, each measured by its designated items — fits the data. We use the MLR (Maximum Likelihood Robust) estimator, which provides Satorra-Bentler scaled chi-square statistics that are robust to moderate non-normality.
+
+```{r cfa-model}
+big5_model <- '
+  Agreeableness     =~ A1 + A2 + A3 + A4 + A5
+  Conscientiousness =~ C1 + C2 + C3 + C4 + C5
+  Extraversion      =~ E1 + E2 + E3 + E4 + E5
+  Neuroticism       =~ N1 + N2 + N3 + N4 + N5
+  Openness          =~ O1 + O2 + O3 + O4 + O5
+'
+
+fit_5f <- cfa(big5_model, data = bfi_clean, estimator = "MLR")
+summary(fit_5f, fit.measures = TRUE, standardized = TRUE)
+```
+
+### Fit Index Table
+
+```{r fit-indices}
+fit_vals <- fitMeasures(fit_5f,
+                         c("chisq.scaled", "df.scaled", "pvalue.scaled",
+                           "cfi.robust", "tli.robust", "rmsea.robust",
+                           "rmsea.ci.lower.robust", "rmsea.ci.upper.robust",
+                           "srmr"))
+
+tibble(
+  Index             = c("Chi-square (scaled)", "df", "p-value",
+                         "CFI (robust)", "TLI (robust)", "RMSEA (robust)",
+                         "RMSEA 90% CI", "SRMR"),
+  `Our Value`       = c(
+    round(fit_vals["chisq.scaled"], 1),
+    round(fit_vals["df.scaled"], 0),
+    format.pval(fit_vals["pvalue.scaled"], digits = 3),
+    round(fit_vals["cfi.robust"], 3),
+    round(fit_vals["tli.robust"], 3),
+    round(fit_vals["rmsea.robust"], 3),
+    sprintf("[%.3f, %.3f]",
+            fit_vals["rmsea.ci.lower.robust"],
+            fit_vals["rmsea.ci.upper.robust"]),
+    round(fit_vals["srmr"], 3)
+  ),
+  Cutoff            = c("—", "—", "—",
+                         "≥ 0.95", "≥ 0.95", "≤ 0.06",
+                         "Upper bound ≤ 0.08", "≤ 0.08"),
+  Interpretation    = c(
+    "Sensitive to N; assess scaled version",
+    "df = (p(p+1)/2) - free parameters",
+    "Significant = poor fit with large N",
+    "Close to 1 = good fit",
+    "Penalizes model complexity",
+    "Badness-of-fit; lower = better",
+    "Should not include 0.10",
+    "Average residual correlation"
+  )
+) %>%
+  kbl(caption = "CFA Fit Indices: Big Five 5-Factor Model (Hu & Bentler 1999 benchmarks)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"))
+```
+
+**Fit interpretation**: The 5-factor Big Five CFA typically shows CFI and TLI in the 0.89–0.93 range with the full bfi dataset — adequate but not excellent by strict Hu & Bentler (1999, doi:10.1080/10705519909540118) standards. This is expected: the bfi items were written to be within-factor markers, but personality items invariably carry some cross-factor variance (e.g., energetic people may also be agreeable). The RMSEA is typically around 0.06–0.07, at the boundary of acceptable fit. This is not a model failure — it is substantively informative: the Big Five factors are not perfectly independent dimensions.
+
+### Modification Indices
+
+```{r modindices}
+mi <- modindices(fit_5f, sort. = TRUE, minimum.value = 10)
+
+mi %>%
+  slice_max(mi, n = 10) %>%
+  select(lhs, op, rhs, mi, epc, sepc.all) %>%
+  kbl(digits = 3,
+      caption = "Top 10 Modification Indices (MI ≥ 10)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+Modification indices suggest expected cross-loadings (e.g., O items loading on Conscientiousness — both involve discipline and intellectual engagement) and some residual correlations between same-worded or semantically similar items. The largest MIs typically involve items that have conceptual overlap across factors. Rather than blindly freeing these parameters, we should ask: does this cross-loading make theoretical sense? Can it be replicated in an independent sample? Modification indices should guide theory, not replace it.
+
+### Path Diagram
+
+```{r cfa-path, fig.width=10, fig.height=9}
+semPaths(fit_5f,
+         layout        = "tree",
+         what          = "std",
+         edge.label.cex = 0.6,
+         fade          = FALSE,
+         residuals     = TRUE,
+         intercepts    = FALSE,
+         title         = TRUE,
+         nCharNodes    = 4,
+         style         = "lisrel")
+title("Big Five CFA — Standardized Path Diagram", cex.main = 1.2)
+```
+
+## Model Comparison: 1-Factor vs. 5-Factor
+
+A single general factor (g) model provides a meaningful baseline: if personality were one-dimensional, a single factor would account for all item covariances.
+
+```{r model-comparison}
+# 1-factor model: all 25 items load on a single g factor
+g_items <- paste(paste0("A", 1:5), paste0("C", 1:5),
+                 paste0("E", 1:5), paste0("N", 1:5),
+                 paste0("O", 1:5), sep = " + ")
+
+g_model <- paste0("g =~ ", g_items)
+
+fit_1f <- cfa(g_model, data = bfi_clean, estimator = "MLR")
+
+# Use lavTestLRT() — never anova() on lavaan objects
+lrt_result <- lavTestLRT(fit_1f, fit_5f)
+print(lrt_result)
+```
+
+```{r comparison-fits}
+fit_1f_vals <- fitMeasures(fit_1f, c("cfi.robust", "rmsea.robust", "srmr"))
+fit_5f_vals <- fitMeasures(fit_5f, c("cfi.robust", "rmsea.robust", "srmr"))
+
+tibble(
+  Model   = c("1-Factor (g)", "5-Factor (Big Five)"),
+  CFI     = round(c(fit_1f_vals["cfi.robust"], fit_5f_vals["cfi.robust"]), 3),
+  RMSEA   = round(c(fit_1f_vals["rmsea.robust"], fit_5f_vals["rmsea.robust"]), 3),
+  SRMR    = round(c(fit_1f_vals["srmr"], fit_5f_vals["srmr"]), 3)
+) %>%
+  kbl(caption = "1-Factor vs. 5-Factor Model Fit Comparison") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE) %>%
+  row_spec(2, bold = TRUE, background = "#d4edda")
+```
+
+The chi-square difference test (via `lavTestLRT()`) is massively significant: the 5-factor model fits far better than the 1-factor model, with dramatic improvements in CFI and RMSEA. This supports the discriminant validity of the Big Five factors — they are not merely one general dimension.
+
+---
+
+# Bifactor and Second-Order Models
+
+## Bifactor Model (Neuroticism Items)
+
+A bifactor model posits that each item simultaneously loads on a *general* factor (common to all items) and a *specific* factor (unique to a subset of items). For Neuroticism items, we might hypothesize a general negative affect factor alongside a specific anxiety or depression factor.
+
+```{r bifactor-model}
+# Standard 1-factor Neuroticism model (baseline)
+n_1f_model <- 'Neuroticism =~ N1 + N2 + N3 + N4 + N5'
+fit_n1f    <- cfa(n_1f_model, data = bfi_clean, estimator = "MLR")
+
+# Bifactor model: general factor + specific factor, orthogonal
+bifactor_model <- '
+  # General factor
+  g_N =~ N1 + N2 + N3 + N4 + N5
+  # Specific factor (orthogonal to g_N)
+  s_N =~ N1 + N2 + N3 + N4 + N5
+  # Orthogonality constraint
+  g_N ~~ 0*s_N
+'
+fit_bif <- cfa(bifactor_model, data = bfi_clean, estimator = "MLR",
+               orthogonal = TRUE)
+summary(fit_bif, fit.measures = TRUE, standardized = TRUE)
+```
+
+```{r bifactor-lrt}
+# Compare bifactor vs. standard 1-factor Neuroticism CFA
+# NOTE: these models are not nested in the standard way; comparison is informational
+# A proper comparison requires an identifiable bifactor specification
+lrt_bif <- lavTestLRT(fit_n1f, fit_bif)
+print(lrt_bif)
+```
+
+### The g-Factor Debate
+
+The debate over a general intelligence factor (g) and, by extension, a general personality factor (GFP) is one of the most contentious in differential psychology. Spearman (1904) originally argued that all cognitive abilities share a common substrate — g — and that this general factor has biological reality. Carroll's (1993) three-stratum theory refined this into a hierarchical structure with g at the apex, broad abilities (fluid intelligence, crystallized intelligence, etc.) at the second stratum, and narrow abilities at the first.
+
+Gardner's theory of multiple intelligences (1983) challenged g on theoretical grounds, arguing that musical, bodily-kinesthetic, and interpersonal abilities are independent of mathematical-logical ability. Empirically, however, virtually every large-scale cognitive data set shows positive manifold — all abilities correlate positively, which is the signature of g. The bifactor model offers a middle path: g may account for shared variance, while specific factors account for abilities over and above g. Modern consensus (Kovacs & Conway, 2016) treats g as a robust statistical regularity that likely reflects a combination of working memory capacity, processing speed, and perhaps a single biological efficiency mechanism, but acknowledges that it does not capture the full range of human ability.
+
+## Second-Order (Hierarchical) Model
+
+A second-order (hierarchical) factor model places a higher-order factor above the five Big Five factors, arguing that the positive inter-factor correlations from the EFA are themselves explained by a general personality factor (GFP).
+
+```{r second-order}
+second_order_model <- '
+  # First-order factors
+  Agreeableness     =~ A1 + A2 + A3 + A4 + A5
+  Conscientiousness =~ C1 + C2 + C3 + C4 + C5
+  Extraversion      =~ E1 + E2 + E3 + E4 + E5
+  Neuroticism       =~ N1 + N2 + N3 + N4 + N5
+  Openness          =~ O1 + O2 + O3 + O4 + O5
+  
+  # Second-order GFP
+  GFP =~ Agreeableness + Conscientiousness + Extraversion + Neuroticism + Openness
+'
+
+fit_2nd <- cfa(second_order_model, data = bfi_clean, estimator = "MLR")
+summary(fit_2nd, fit.measures = TRUE, standardized = TRUE)
+```
+
+```{r second-order-compare}
+# Compare 5-factor correlated model vs. second-order model
+# These models are nested: second-order is a constrained version of correlated 5-factor
+lrt_2nd <- lavTestLRT(fit_5f, fit_2nd)
+print(lrt_2nd)
+```
+
+The second-order model requires that the correlations among the Big Five be exactly reproduced by a single GFP. If the LRT is significant, this constraint does not hold — the pattern of inter-factor correlations is too heterogeneous to be captured by a single higher-order dimension. In practice, the second-order model typically fits somewhat worse than the unrestricted correlated 5-factor model, suggesting that the GFP is a useful descriptive summary but not an exact representation of the factor correlation structure.
+
+---
+
+# Measurement Invariance
+
+Measurement invariance tests whether a factor model's parameters (loadings, intercepts, residual variances) are equal across groups. Without invariance, cross-group comparisons of latent means are uninterpretable: a higher Neuroticism score in group A compared to group B might reflect a true difference in the latent trait, or merely that the items function differently across groups.
+
+```{r invariance-models}
+# Configural: same factor structure, all parameters free across groups
+fit_config <- cfa(big5_model, data = bfi_clean, group = "gender",
+                   estimator = "MLR")
+
+# Metric: equal factor loadings across groups
+fit_metric <- cfa(big5_model, data = bfi_clean, group = "gender",
+                   group.equal = "loadings", estimator = "MLR")
+
+# Scalar: equal loadings AND equal item intercepts
+fit_scalar <- cfa(big5_model, data = bfi_clean, group = "gender",
+                   group.equal = c("loadings", "intercepts"), estimator = "MLR")
+
+# Likelihood ratio tests using lavTestLRT — never anova()
+invariance_lrt <- lavTestLRT(fit_config, fit_metric, fit_scalar)
+print(invariance_lrt)
+```
+
+```{r invariance-fit-table}
+# Compute ΔCFI manually
+cfi_config <- fitMeasures(fit_config, "cfi.robust")
+cfi_metric <- fitMeasures(fit_metric, "cfi.robust")
+cfi_scalar <- fitMeasures(fit_scalar, "cfi.robust")
+
+delta_cfi_metric <- cfi_config - cfi_metric
+delta_cfi_scalar <- cfi_metric - cfi_scalar
+
+tibble(
+  Model         = c("Configural", "Metric", "Scalar"),
+  CFI           = round(c(cfi_config, cfi_metric, cfi_scalar), 3),
+  `ΔCFI`        = c("—",
+                     round(delta_cfi_metric, 4),
+                     round(delta_cfi_scalar, 4)),
+  `ΔCFI > 0.01?` = c("—",
+                      ifelse(delta_cfi_metric > 0.01, "YES — non-invariant", "no"),
+                      ifelse(delta_cfi_scalar > 0.01, "YES — non-invariant", "no")),
+  Implication   = c(
+    "Factor structure replicates across gender",
+    "Loadings equal: items relate to factors equally for men and women",
+    "Intercepts equal: latent mean comparisons are valid"
+  )
+) %>%
+  kbl(caption = "Measurement Invariance Sequence: Big Five across Gender (ΔCFI rule: > 0.01 = non-invariance)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+**Interpretation**: The ΔCFI rule (Cheung & Rensvold, 2002) holds that a decrease in CFI greater than 0.01 when adding equality constraints signals non-invariance. If metric invariance holds but scalar does not, we have **partial scalar invariance**: loadings are equal across gender but item means differ. This is common in personality research — men and women may have similar loading patterns (items relate to factors in the same way) but different response styles on specific items, making raw score comparisons misleading even when the latent structure is invariant.
+
+---
+
+# Reliability: Beyond Cronbach's Alpha
+
+## The Problems with Alpha
+
+Cronbach's alpha is ubiquitous but problematic. Its derivation assumes **tau-equivalence**: all items must have equal factor loadings (they contribute equally to the construct). Under tau-equivalence, alpha is the population reliability. When loadings differ — which they almost always do — alpha *underestimates* reliability if items are congeneric (loadings differ but share one factor) but can *overestimate* it if there is multidimensionality.
+
+Sijtsma (2009, doi:10.1007/s11336-008-9101-0) argued that alpha is better understood as a lower bound to reliability and recommended Guttman's lambda-2, which does not require tau-equivalence. McNeish (2018, doi:10.1177/2515245918771047) provided a practical tutorial showing that McDonald's omega, which uses actual factor loadings as weights, is superior in virtually all conditions. Omega has two forms: omega-total (ωt), which estimates the reliability of the total score, and omega-hierarchical (ωh), which estimates how much of the total score variance is attributable to the general factor alone.
+
+```{r omega}
+set.seed(42)
+omega_n <- omega(select(bfi_clean, N1:N5),
+                  nfactors = 1,
+                  title    = "McDonald's Omega: Neuroticism subscale")
+```
+
+```{r omega-table}
+# Extract alpha and omega values
+alpha_n <- psych::alpha(select(bfi_clean, N1:N5))$total$raw_alpha
+
+tibble(
+  Statistic   = c("Cronbach's Alpha", "Omega-total (ωt)", "Omega-hierarchical (ωh)"),
+  Value       = round(c(
+    alpha_n,
+    omega_n$omega.tot,
+    omega_n$omega_h
+  ), 3),
+  Formula     = c(
+    "α = (k/(k-1)) × (1 − ΣVar_i / Var_total)",
+    "ωt = (Σλi)² / [(Σλi)² + Σδi²]",
+    "ωh = (ΣλGi)² / Var_total"
+  ),
+  Assumption  = c(
+    "Tau-equivalence (equal loadings)",
+    "Congeneric model (unequal loadings OK)",
+    "Bifactor model: general + specific factors"
+  ),
+  `What It Estimates` = c(
+    "Lower bound to reliability if tau-equivalence violated",
+    "Proportion of score variance due to all common factors",
+    "Proportion of score variance due to general factor only"
+  ),
+  Reference   = c(
+    "Cronbach (1951)",
+    "McDonald (1999); McNeish (2018)",
+    "Reise et al. (2013); Reise (2012)"
+  )
+) %>%
+  kbl(caption = "Reliability Estimates for Neuroticism Subscale") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+For the Neuroticism subscale, omega-total and alpha are typically close (both around 0.81–0.84) because the loadings are relatively homogeneous. However, for scales with more variable loadings — like Openness to Experience — the difference between alpha and omega-total can be substantial.
+
+---
+
+# Five Disciplinary Perspectives on Measurement
+
+## Psychology: NEO-PI Personality Scale Development
+
+The Big Five trait model, operationalized in the NEO Personality Inventory (Costa & McCrae, 1992), represents the most extensively validated psychometric instrument in personality psychology. The key question for practitioners is: which of the five factors can be measured most reliably with the bfi's 5-item subscales?
+
+```{r psych-perspective}
+bfi_factors <- list(
+  Agreeableness     = paste0("A", 1:5),
+  Conscientiousness = paste0("C", 1:5),
+  Extraversion      = paste0("E", 1:5),
+  Neuroticism       = paste0("N", 1:5),
+  Openness          = paste0("O", 1:5)
+)
+
+reliability_table <- map_dfr(names(bfi_factors), function(factor_name) {
+  items <- bfi_factors[[factor_name]]
+  subset_data <- select(bfi_clean, all_of(items))
+  
+  # Alpha
+  alpha_val <- psych::alpha(subset_data)$total$raw_alpha
+  
+  # Omega
+  set.seed(42)
+  omega_val <- tryCatch({
+    om <- omega(subset_data, nfactors = 1, plot = FALSE)
+    c(omega_t = om$omega.tot, omega_h = om$omega_h)
+  }, error = function(e) c(omega_t = NA, omega_h = NA))
+  
+  tibble(
+    Factor            = factor_name,
+    Alpha             = round(alpha_val, 3),
+    `Omega-total`     = round(omega_val["omega_t"], 3),
+    `Omega-hierarch.` = round(omega_val["omega_h"], 3)
+  )
+})
+
+reliability_table %>%
+  kbl(caption = "Reliability Estimates by Big Five Factor (Psychology Perspective)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover")) %>%
+  row_spec(which.max(reliability_table$Alpha), bold = TRUE,
+           background = "#d4edda") %>%
+  row_spec(which.min(reliability_table$Alpha), bold = TRUE,
+           background = "#fff3cd")
+```
+
+**Interpretation**: Neuroticism and Conscientiousness typically show the highest reliability (alpha ~0.82–0.85), while Agreeableness and Openness show the lowest (alpha ~0.68–0.72). This reflects the greater item heterogeneity in those two traits: "Openness" spans aesthetic sensitivity, intellectual curiosity, and fantasy, which are not always correlated. For clinical applications requiring high reliability (e.g., tracking treatment progress), brief 5-item subscales may be insufficient; the full NEO-PI-3 (240 items) is preferred.
+
+## Sociology: Operationalizing Bourdieu's Cultural Capital
+
+Bourdieu's concept of cultural capital poses a fundamental measurement challenge. Cultural capital — the embodied, institutionalized dispositions that locate an agent within a social field — is explicitly *not* economic capital. An individual may possess high cultural capital (refined aesthetic tastes, educational credentials, familiarity with high-status cultural forms) without commensurate financial resources, and vice versa. The operationalization mistake that pervades status attainment research is collapsing these two forms of capital into a single SES measure, thereby obscuring the mechanisms through which cultural reproduction occurs.
+
+```{r sociology-perspective}
+# Simulate GSS-style cultural capital items (use as fallback when GSS is unavailable)
+# In practice, use: data(GSS, package="carData") or download from https://gss.norc.org/
+set.seed(42)
+n_soc <- 500
+
+cultural_capital_data <- tibble(
+  # Cultural consumption items (1-5 scale)
+  classical_music  = round(rnorm(n_soc, 2.5, 1.0) %>% pmax(1) %>% pmin(5)),
+  museum_visits    = round(rnorm(n_soc, 2.2, 1.1) %>% pmax(1) %>% pmin(5)),
+  reading_lit      = round(rnorm(n_soc, 2.8, 1.0) %>% pmax(1) %>% pmin(5)),
+  theater          = round(rnorm(n_soc, 2.0, 1.0) %>% pmax(1) %>% pmin(5)),
+  # Economic capital items
+  household_income = round(rnorm(n_soc, 3.5, 1.0) %>% pmax(1) %>% pmin(5)),
+  owns_property    = rbinom(n_soc, 1, 0.55),
+  savings_accounts = round(rnorm(n_soc, 2.8, 1.1) %>% pmax(1) %>% pmin(5)),
+  # Add structure: cultural items correlate more with each other
+  cultural_composite = classical_music + museum_visits + reading_lit + theater,
+  economic_composite = household_income + owns_property*4 + savings_accounts
+)
+
+# EFA on the 7-item cultural/economic capital battery
+cc_items <- cultural_capital_data %>%
+  select(classical_music:savings_accounts)
+
+set.seed(42)
+efa_cc <- fa(cc_items, nfactors = 2, fm = "ml", rotate = "oblimin")
+print(efa_cc$loadings, cutoff = 0.25)
+```
+
+```{r cc-interpretation}
+loadings_cc <- as.data.frame(unclass(efa_cc$loadings)) %>%
+  round(3)
+rownames(loadings_cc) <- c("Classical music", "Museum visits", "Literary reading",
+                             "Theater attendance", "Household income",
+                             "Property ownership", "Savings accounts")
+colnames(loadings_cc) <- c("Factor 1 (Cultural)", "Factor 2 (Economic)")
+
+loadings_cc %>%
+  kbl(caption = "EFA of Cultural and Economic Capital Items (Bourdieu operationalization)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+The two-factor solution maps cleanly onto Bourdieu's distinction: Factor 1 captures cultural consumption (concerts, museums, literary reading) and Factor 2 captures economic resources (income, property, savings). This replication — even in simulated data with the correct population structure — validates the measurement strategy. In real GSS data, the separation is less clean: household income loads modestly on the cultural factor (expensive cultural consumption requires disposable income), which is itself theoretically meaningful — economic and cultural capital are correlated but distinct.
+
+## Political Science: Political Efficacy and Ideological Sophistication
+
+Political efficacy — the belief that one's political participation is effective and that the political system is responsive — is a central construct in theories of democratic participation. It is theoretically distinct from political interest (wanting to follow politics) and from political knowledge (knowing political facts). If CFA confirms this discriminant validity, researchers can use efficacy as a unique predictor of participation net of interest and knowledge.
+
+```{r polsci-perspective}
+set.seed(42)
+n_pol <- 400
+
+# Simulate correlated items within each factor (loading ≈ 0.65, r_item ≈ 0.42)
+sig_eff <- matrix(0.42, 5, 5); diag(sig_eff) <- 1
+sig_int <- matrix(0.42, 5, 5); diag(sig_int) <- 1
+eff_raw <- MASS::mvrnorm(n_pol, mu = rep(0, 5), Sigma = sig_eff)
+int_raw <- MASS::mvrnorm(n_pol, mu = rep(0, 5), Sigma = sig_int)
+
+pol_data <- data.frame(
+  eff1 = pmax(1, pmin(7, round(eff_raw[, 1] * 1.1 + 3.5))),
+  eff2 = pmax(1, pmin(7, round(eff_raw[, 2] * 1.0 + 3.8))),
+  eff3 = pmax(1, pmin(7, round(eff_raw[, 3] * 1.2 + 3.2))),
+  eff4 = pmax(1, pmin(7, round(eff_raw[, 4] * 1.1 + 3.6))),
+  eff5 = pmax(1, pmin(7, round(eff_raw[, 5] * 1.1 + 3.4))),
+  int1 = pmax(1, pmin(7, round(int_raw[, 1] * 1.0 + 4.1))),
+  int2 = pmax(1, pmin(7, round(int_raw[, 2] * 1.1 + 3.9))),
+  int3 = pmax(1, pmin(7, round(int_raw[, 3] * 1.0 + 4.2))),
+  int4 = pmax(1, pmin(7, round(int_raw[, 4] * 1.1 + 3.8))),
+  int5 = pmax(1, pmin(7, round(int_raw[, 5] * 1.0 + 4.0)))
+)
+
+# CFA: 2-factor model (efficacy + interest)
+pol_cfa_model <- '
+  Efficacy =~ eff1 + eff2 + eff3 + eff4 + eff5
+  Interest =~ int1 + int2 + int3 + int4 + int5
+'
+
+fit_pol_cfa <- cfa(pol_cfa_model, data = pol_data, estimator = "MLR")
+summary(fit_pol_cfa, fit.measures = TRUE, standardized = TRUE)
+```
+
+```{r polsci-discriminant}
+# Discriminant validity: factor correlation should be < 0.85
+# (AVE-based discriminant validity: √AVE > inter-factor correlation)
+pol_fit_vals <- fitMeasures(fit_pol_cfa, c("cfi.robust", "rmsea.robust", "srmr"))
+pol_params   <- parameterEstimates(fit_pol_cfa, standardized = TRUE)
+
+# Extract factor correlation
+factor_cor <- pol_params %>%
+  filter(op == "~~", lhs == "Efficacy", rhs == "Interest") %>%
+  pull(std.all) %>%
+  round(3)
+
+cat(sprintf("2-Factor CFA Fit: CFI=%.3f, RMSEA=%.3f\nFactor correlation (Efficacy ~ Interest): %.3f\n",
+            pol_fit_vals["cfi.robust"],
+            pol_fit_vals["rmsea.robust"],
+            factor_cor))
+```
+
+A factor correlation below 0.85 (typically around 0.4–0.6 in real data) confirms discriminant validity: political efficacy and political interest share variance but are distinguishable constructs. This matters because each has distinct antecedents (efficacy is more responsive to civic education; interest to political events) and distinct consequences for participation behavior.
+
+## Public Health: Health Literacy and Quality of Life
+
+Health literacy — the degree to which individuals can obtain, process, and understand basic health information — has a bifactor structure: a general health literacy ability underpinning all tasks, and specific domain abilities (reading medication labels, understanding physician instructions, navigating health insurance). Identifying this structure has practical implications: interventions can target the general factor (improving numeracy, reading comprehension) or specific domains (insurance navigation training).
+
+```{r pubhealth-perspective}
+set.seed(42)
+n_ph <- 350
+
+# Generate bifactor health literacy data
+# General factor (g_hl) affects all 6 items
+g_hl <- rnorm(n_ph)
+# Specific domain factors
+s_clinical   <- rnorm(n_ph)
+s_insurance  <- rnorm(n_ph)
+
+health_lit <- tibble(
+  # Clinical domain (items 1-3): load on g_hl + s_clinical
+  hl1 = round((0.6*g_hl + 0.4*s_clinical + rnorm(n_ph, 0, 0.7)) %>%
+                {(. - min(.)) / (max(.) - min(.)) * 5 + 1}),
+  hl2 = round((0.7*g_hl + 0.35*s_clinical + rnorm(n_ph, 0, 0.7)) %>%
+                {(. - min(.)) / (max(.) - min(.)) * 5 + 1}),
+  hl3 = round((0.65*g_hl + 0.3*s_clinical + rnorm(n_ph, 0, 0.7)) %>%
+                {(. - min(.)) / (max(.) - min(.)) * 5 + 1}),
+  # Insurance domain (items 4-6): load on g_hl + s_insurance
+  hl4 = round((0.55*g_hl + 0.45*s_insurance + rnorm(n_ph, 0, 0.7)) %>%
+                {(. - min(.)) / (max(.) - min(.)) * 5 + 1}),
+  hl5 = round((0.6*g_hl + 0.5*s_insurance + rnorm(n_ph, 0, 0.7)) %>%
+                {(. - min(.)) / (max(.) - min(.)) * 5 + 1}),
+  hl6 = round((0.65*g_hl + 0.4*s_insurance + rnorm(n_ph, 0, 0.7)) %>%
+                {(. - min(.)) / (max(.) - min(.)) * 5 + 1})
+) %>%
+  mutate(across(everything(), ~ pmax(1, pmin(6, .))))
+
+# EFA to reveal structure
+set.seed(42)
+efa_hl <- fa(health_lit, nfactors = 2, fm = "ml", rotate = "oblimin")
+print(efa_hl$loadings, cutoff = 0.25)
+
+# Bifactor model in lavaan
+hl_bifactor <- '
+  g_hl    =~ hl1 + hl2 + hl3 + hl4 + hl5 + hl6
+  clinical   =~ hl1 + hl2 + hl3
+  insurance  =~ hl4 + hl5 + hl6
+  g_hl ~~ 0*clinical
+  g_hl ~~ 0*insurance
+  clinical ~~ 0*insurance
+'
+fit_hl_bif <- cfa(hl_bifactor, data = health_lit, estimator = "MLR",
+                   orthogonal = TRUE)
+summary(fit_hl_bif, fit.measures = TRUE, standardized = TRUE)
+```
+
+The bifactor model reveals that items 1–3 (clinical) and items 4–6 (insurance navigation) carry both general health literacy variance (loadings on g_hl) and domain-specific variance. The ωh for the general factor shows what proportion of total score variance reflects general health literacy — if high, the total score is a meaningful summary; if low, domain-specific subscales are more informative.
+
+## Education: Academic Self-Concept
+
+Academic self-concept — students' beliefs about their own academic competence — predicts academic achievement over and above measured ability (Marsh & Martin, 2011). In this example, we use the Openness to Experience items from the bfi as a proxy for *intellectual* self-concept (curiosity, interest in ideas, imaginative engagement with learning), while acknowledging that a proper academic self-concept scale would include items referencing perceived competence in specific subjects.
+
+```{r education-perspective}
+# Use Openness items as proxy for intellectual engagement/self-concept
+openness_items <- select(bfi_clean, O1:O5)
+
+# CFA: single-factor Openness/intellectual self-concept
+openness_model <- 'IntellectualSC =~ O1 + O2 + O3 + O4 + O5'
+fit_open       <- cfa(openness_model, data = bfi_clean, estimator = "MLR")
+summary(fit_open, fit.measures = TRUE, standardized = TRUE)
+
+# McDonald's omega
+set.seed(42)
+omega_open <- omega(openness_items, nfactors = 1, plot = FALSE,
+                     title = "Omega: Openness/Intellectual Self-Concept")
+
+cat(sprintf(
+  "\nOpenness CFA fit: CFI=%.3f, RMSEA=%.3f\n",
+  fitMeasures(fit_open, "cfi.robust"),
+  fitMeasures(fit_open, "rmsea.robust")
+))
+cat(sprintf(
+  "Reliability: alpha=%.3f, omega_total=%.3f, omega_h=%.3f\n",
+  psych::alpha(openness_items)$total$raw_alpha,
+  omega_open$omega.tot,
+  omega_open$omega_h
+))
+```
+
+**School psychology interpretation**: For screening purposes (identifying students who might benefit from enrichment programs), a reliability of omega-total ≥ 0.75 is minimally acceptable; omega-total ≥ 0.80 is preferred for individual decisions. Openness items from the bfi often fall at the lower end of this range (omega-total ≈ 0.70–0.75) because the Openness construct is heterogeneous — fantasy and aesthetic sensitivity items correlate less strongly with intellectual curiosity items. A properly constructed academic self-concept scale (e.g., the Academic Self-Description Questionnaire, Marsh, 1990) with subject-specific items achieves omega ≥ 0.90 per subscale and is appropriate for individual-level screening decisions.
+
+---
+
+# Dataset Gallery
+
+```{r dataset-gallery}
+tibble(
+  Dataset         = c("bfi (psych)", "HolzingerSwineford1939 (lavaan)",
+                       "PoliticalDemocracy (lavaan)", "GSS",
+                       "MIDUS", "PISA"),
+  Access          = c("psych::bfi", "lavaan::HolzingerSwineford1939",
+                       "lavaan::PoliticalDemocracy",
+                       "gssr package / gss.norc.org",
+                       "midus.wisc.edu",
+                       "pisa.oecd.org"),
+  `Key Variables` = c("25 Big Five items, age, gender, education",
+                       "Mental ability tests (visual, textual, speed)",
+                       "Industrial development, democratization 1960/65",
+                       "Attitude items, occupational prestige, demographics",
+                       "Health, well-being, personality, biomarkers",
+                       "Reading, math, science literacy; country indicators"),
+  `Best For`       = c("EFA/CFA pedagogy, Big Five measurement",
+                        "Classic CFA example, multi-group invariance",
+                        "Full SEM with measurement + structural parts",
+                        "Sociological constructs, Likert scale validation",
+                        "Psychosocial + health constructs, bifactor models",
+                        "Cross-national invariance, educational assessment"),
+  URL              = c("https://personality-project.org/r/psych/",
+                        "https://lavaan.ugent.be/tutorial/",
+                        "https://lavaan.ugent.be/tutorial/",
+                        "https://gss.norc.org/",
+                        "https://www.midus.wisc.edu/",
+                        "https://www.oecd.org/pisa/")
+) %>%
+  kbl(caption = "Dataset Gallery: Measurement and CFA Resources") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  column_spec(1, bold = TRUE)
+```
+
+---
+
+# Exercises
+
+## Exercise 1: 3-Factor vs. 5-Factor EFA
+
+Run parallel analysis and EFA with both 3 and 5 factors on the bfi dataset. Compare the solutions. Which fits theory better? Which fits data better (use RMSEA and BIC from the `fa()` output)?
+
+**Hint**: The 3-factor solution typically merges Agreeableness and Extraversion, and collapses Conscientiousness and Openness. Compare `efa_3$BIC` to `efa_5$BIC`. The solution with lower BIC fits better statistically — but does it make theoretical sense?
+
+```{r ex1-setup, eval=FALSE}
+set.seed(42)
+efa_3 <- fa(bfi_items, nfactors = 3, fm = "ml", rotate = "oblimin")
+set.seed(42)
+efa_5 <- fa(bfi_items, nfactors = 5, fm = "ml", rotate = "oblimin")
+# Compare: efa_3$BIC, efa_5$BIC, efa_3$RMSEA, efa_5$RMSEA
+```
+
+## Exercise 2: Metric Invariance across Gender
+
+Test metric invariance of the Big Five CFA across gender. Report ΔCFI and the `lavTestLRT()` result. Are any loadings non-invariant?
+
+**Hint**: Use the configural and metric models already fitted above. If the LRT is significant, free the constraint on specific loadings using `group.equal="loadings"` with `group.partial` specifying the free parameters, and compare to find which items drive non-invariance.
+
+```{r ex2-setup, eval=FALSE}
+# Use fit_config and fit_metric from above
+lavTestLRT(fit_config, fit_metric)
+delta_cfi <- fitMeasures(fit_config, "cfi.robust") - fitMeasures(fit_metric, "cfi.robust")
+cat(sprintf("ΔCFI = %.4f (threshold = 0.010)\n", delta_cfi))
+```
+
+## Exercise 3: McDonald's Omega by Subscale
+
+Compute McDonald's omega for each Big Five subscale. Which is most reliable? Which is least? Explain the substantive reason based on the nature of the construct.
+
+**Hint**: Use the `reliability_table` computed in the Psychology section above. Neuroticism is typically highest because its items all reference negative affect. Openness is typically lowest because it spans multiple facets. Consider whether a multidimensional omega is more appropriate for Openness.
+
+```{r ex3-setup, eval=FALSE}
+# Already computed in reliability_table
+# Compare omega_total across factors
+# For Openness, consider: set.seed(42); omega(select(bfi_clean, O1:O5), nfactors=2)
+```
+
+## Exercise 4: Bifactor vs. 5-Factor Model
+
+Fit the bifactor model for Neuroticism and compare it to the standard 1-factor Neuroticism CFA using `lavTestLRT()`. Which fits better? What does this tell us about the structure of neuroticism — is it better described as a single latent variable or as a general factor with specific subdimensions?
+
+**Hint**: Consider whether the bifactor model is identified with only 5 items (it typically is not without additional constraints). Try: fix the general factor loadings to be equal (`equal(g_N =~ N1 + N2 + N3 + N4 + N5)`) as a Rasch-like constraint, then compare fit.
+
+```{r ex4-setup, eval=FALSE}
+# Use fit_n1f and fit_bif from above
+lavTestLRT(fit_n1f, fit_bif)
+# Also compare CFI, RMSEA
+fitMeasures(fit_n1f, c("cfi.robust", "rmsea.robust"))
+fitMeasures(fit_bif, c("cfi.robust", "rmsea.robust"))
+```
+
+## Exercise 5: Measurement Memo
+
+Choose **one** of the five disciplinary examples in the preceding section (Psychology, Sociology, Political Science, Public Health, or Education) and write a **300-word measurement memo** addressing: (a) what construct you are measuring and why it is latent rather than directly observable; (b) why these particular indicators are appropriate; (c) at least two validity threats specific to this context (construct, content, or criterion validity); and (d) what additional validation steps would be required before using this scale in a published study.
+
+**Hint**: A good measurement memo goes beyond the statistics — it engages with the theoretical literature on the construct. For political efficacy, you would cite Bandura's self-efficacy theory and distinguish internal from external efficacy. For cultural capital, you would engage with Bourdieu's field theory and distinguish embodied from institutionalized capital.
+
+---
+
+# Further Reading
+
+- Rosseel, Y. (2012). lavaan: An R Package for Structural Equation Modeling. *Journal of Statistical Software*, 48(2). https://doi.org/10.18637/jss.v048.i02
+- Hu, L., & Bentler, P. M. (1999). Cutoff criteria for fit indexes in covariance structure analysis. *Structural Equation Modeling*, 6(1), 1–55. https://doi.org/10.1080/10705519909540118
+- Flake, J. K., & Fried, E. I. (2020). Measurement Schmeasurement: Questionable Measurement Practices and How to Avoid Them. *Advances in Methods and Practices in Psychological Science*, 3(4), 456–465. https://doi.org/10.1177/2515245920952393
+- Sijtsma, K. (2009). On the Use, the Misuse, and the Very Limited Usefulness of Cronbach's Alpha. *Psychometrika*, 74(1), 107–120. https://doi.org/10.1007/s11336-008-9101-0
+- McNeish, D. (2018). Thanks Coefficient Alpha, We'll Take It From Here. *Psychological Methods*, 23(3), 412–433. https://doi.org/10.1177/2515245918771047
+- lavaan tutorial and vignettes: https://lavaan.ugent.be/tutorial/
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

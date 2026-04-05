@@ -1,0 +1,711 @@
+---
+title: "Module 8: Spatial Social Science"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(sf)
+library(spdep)
+library(spatialreg)
+library(tidycensus)
+library(tigris)
+library(tmap)
+library(viridis)
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(here)
+library(scales)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, students will be able to:
+
+1. Articulate the epistemological assumptions of spatial analysis and explain why ignoring space can produce misleading social science inferences.
+2. Load, manipulate, and visualize spatial data in R using the `sf` package and `ggplot2`.
+3. Compute and interpret Global Moran's I and Local Indicators of Spatial Association (LISA) to detect spatial autocorrelation.
+4. Explain the ecological fallacy and demonstrate Robinson's (1950) paradox with simulated data.
+5. Estimate and compare OLS, Spatial Lag (SAR), and Spatial Error (SEM) regression models, and use diagnostic tests to select among them.
+6. Connect spatial methods to substantive theories across sociology, criminology, public health, political science, and economics.
+
+---
+
+# Epistemological Opening
+
+Spatial analysis rests on Tobler's (1970) First Law of Geography: *"Everything is related to everything else, but near things are more related than distant things."* This is an empirical regularity, not a logical necessity — and the task of spatial social science is to take it seriously as a methodological challenge rather than a nuisance to be dismissed.
+
+What kind of knowledge does spatial analysis produce? It produces **locational knowledge**: where phenomena cluster, which areas are exceptional, how proximity shapes outcomes, and whether the residuals of a standard regression violate the independence assumption by exhibiting geographic patterning. Spatial analysis reveals the *geographic distribution* of social outcomes — who lives near whom, which communities are spatially isolated, and how place shapes life chances.
+
+What does it assume? It assumes that the spatial units of analysis (counties, census tracts, neighborhoods) are meaningful social containers — that the boundaries matter for the social process under study. This is often wrong at the margin: social processes do not stop at county lines. The **modifiable areal unit problem (MAUP)** is the spatial analogue of arbitrarily choosing a bandwidth in kernel smoothing: results can change substantially depending on how spatial units are drawn. It assumes that the chosen spatial weights matrix (queen contiguity? distance decay? k-nearest neighbors?) correctly captures the relevant form of spatial dependence — another assumption that cannot be verified, only evaluated through sensitivity analysis.
+
+What can it never tell us? Like network analysis, spatial analysis cannot establish causation from cross-sectional data. Spatial clustering of poverty and health outcomes could reflect self-selection (poor people move to cheap areas), causal neighborhood effects, or shared historical causes that operated geographically (e.g., redlining). The spatial patterning is real; the mechanism must be established by other means — instrumental variables, natural experiments, longitudinal designs.
+
+The analyst must carry these limitations consciously. Maps are enormously persuasive; that persuasiveness is precisely why methodological honesty about what the map can and cannot show is an ethical obligation.
+
+---
+
+# Why Space?
+
+Where things happen matters. This claim has been resisted within quantitative social science for decades, in part because including geography in regression requires non-standard methods, and in part because the dominant causal inference paradigm prizes individual-level randomization over contextual analysis. But the evidence is now overwhelming: inequality, crime, health, and political behavior all have geographic structure that aspatial methods miss entirely.
+
+Consider health. An individual's health outcomes are shaped by their own behaviors, genetics, and socioeconomic resources — the variables that individual-level regression models. But they are also shaped by the health of their neighborhood: air quality, food environments, exposure to violence, access to parks, quality of local schools, social norms about diet and exercise. These are **contextual effects** — effects that operate at the neighborhood level and cannot be captured by any individual-level covariate. Standard regression, which assumes observations are independent, treats two individuals in adjacent census tracts as if they were drawn from unrelated environments. They are not.
+
+Now consider crime. Criminologists have known since Shaw and McKay (1942) that crime clusters geographically and persists across demographic transitions — the same Chicago neighborhoods had high crime rates before and after the great migration, suggesting that neighborhood characteristics, not individual characteristics, drive much of the variation. Aspatial regression of individual crime outcomes on individual covariates misses this entirely.
+
+Or consider political behavior. Electoral geography is not just a visualization tool — it reflects the processes by which people sort into politically homogeneous communities, where local informational environments then reinforce and amplify partisan identities. The same individual who votes moderately in a mixed neighborhood becomes more extreme after moving to a partisan enclave, controlling for pre-existing ideology (Bishop 2008).
+
+The key methodological point is simple: **aspatial regression treats observations as independent**. Spatial regression doesn't. When the independence assumption is violated — when residuals are spatially autocorrelated — standard errors are underestimated, confidence intervals are too narrow, and inference is anticonservative. Accounting for space is not optional; it is part of honest model specification.
+
+---
+
+# Census API Key Warning
+
+> **Census API Key Required for Full ACS Data.**
+>
+> Register at <https://api.census.gov/data/key_signup.html>
+>
+> Then run in R: `tidycensus::census_api_key("YOUR_KEY", install = TRUE)`
+>
+> **Without a key**: this module uses the built-in `nc` shapefile from the `sf` package — all analytical methods are fully functional. The ACS code blocks are marked `eval=FALSE` and are included for reference.
+
+---
+
+# Setup: NC Shapefile Fallback
+
+The built-in NC (North Carolina) shapefile in the `sf` package records county-level data on sudden infant death syndrome (SIDS) rates from 1974–1978. It is an ideal pedagogical dataset for spatial methods: 100 counties, a continuous health outcome, and strong prior evidence of spatial clustering.
+
+```{r setup-nc}
+has_key <- Sys.getenv("CENSUS_API_KEY") != ""
+cat("Census API key found:", has_key, "\n")
+
+# Load NC shapefile (always available, no key required)
+nc <- sf::st_read(system.file("shape/nc.shp", package = "sf"), quiet = TRUE)
+
+# Compute SIDS rate per 100 births
+nc$SID_rate <- (nc$SID74 / nc$BIR74) * 100
+
+cat("NC counties:", nrow(nc), "\n")
+cat("SID_rate: mean =", round(mean(nc$SID_rate), 3),
+    ", SD =", round(sd(nc$SID_rate), 3), "\n")
+cat("Range:", round(min(nc$SID_rate), 3), "to", round(max(nc$SID_rate), 3), "\n")
+```
+
+---
+
+# GIS Basics
+
+## Coordinate Reference Systems
+
+A **coordinate reference system (CRS)** defines how two-dimensional coordinates on a map relate to three-dimensional locations on Earth. Two classes matter for social science:
+
+- **Geographic CRS** (e.g., WGS84, EPSG:4326): uses latitude and longitude in decimal degrees. Standard for GPS and web maps. Distances are not in meters — they depend on where you are on the globe.
+- **Projected CRS** (e.g., UTM zones, EPSG:32617 for NC): projects the spherical Earth onto a flat plane. Distances, areas, and angles are metrically consistent within the zone.
+
+**Shapefiles** (`.shp` + companion files) are the legacy spatial format. **GeoJSON** is a text-based alternative common in web applications. **Simple Features** (`sf` objects in R) are the modern standard: they store geometry as a list-column in an ordinary data frame, enabling `dplyr`-style manipulation.
+
+```{r crs-basics}
+# Check current CRS
+cat("Current CRS:", st_crs(nc)$epsg, "\n")
+cat("CRS name:", st_crs(nc)$Name, "\n")
+
+# Project to UTM zone 17N (appropriate for North Carolina)
+nc_proj <- st_transform(nc, crs = 32617)
+cat("Projected CRS:", st_crs(nc_proj)$epsg, "\n")
+cat("Projected CRS name:", st_crs(nc_proj)$Name, "\n")
+
+# Verify: area is now in square meters
+areas_m2 <- st_area(nc_proj)
+areas_km2 <- as.numeric(areas_m2) / 1e6
+cat("Median county area (projected):",
+    round(median(areas_km2), 1), "km²\n")
+```
+
+```{r choropleth-map}
+# Basic choropleth
+ggplot(nc) +
+  geom_sf(aes(fill = SID_rate), colour = "white", linewidth = 0.2) +
+  scale_fill_viridis_c(option = "magma", name = "SIDS Rate\n(per 100 births)") +
+  labs(
+    title   = "Sudden Infant Death Syndrome Rate by County, NC 1974–1978",
+    caption = "Source: nc shapefile (sf package)"
+  ) +
+  theme_minimal()
+```
+
+The choropleth immediately reveals spatial heterogeneity: SIDS rates are not uniformly distributed. Some counties — particularly in the northeastern coastal plain — show elevated rates, while the Appalachian west tends to show lower rates. Whether this clustering is statistically significant beyond what would be expected by chance is the question Moran's I answers.
+
+---
+
+# The Ecological Fallacy
+
+The **ecological fallacy** (Robinson 1950) is the error of drawing individual-level conclusions from area-level data. Robinson's original example: the ecological correlation between Black population share and illiteracy across U.S. states in 1930 was 0.95 — suggesting an enormous association. The individual-level correlation in the same data was only 0.20. The ecological correlation was inflated by **compositional effects** (areas with higher Black population share had lower per-capita investment in Black education due to systemic racism) that created area-level covariation unrelated to any individual-level association between race and literacy.
+
+```{r ecological-fallacy}
+set.seed(42)
+n_areas <- 50
+
+# Neighborhood-level minority population share (varies 5-80%)
+area_pct_minority <- runif(n_areas, 0.05, 0.80)
+
+# Ecological level: minority-majority neighborhoods have lower median income
+# (structural mechanism: historical disinvestment, housing discrimination)
+area_income <- 50 - 20 * area_pct_minority + rnorm(n_areas, 0, 5)
+eco_cor <- cor(area_pct_minority, area_income)
+
+# Individual level: within any given neighborhood,
+# individual income is unrelated to race in this simulation
+ind_data <- tibble(
+  area   = sample(1:n_areas, 2000, replace = TRUE),
+  income = rnorm(2000, 40, 15)  # purely individual variation
+)
+ind_cor <- with(ind_data, cor(area_pct_minority[area], income))
+
+cat(sprintf(
+  "Ecological correlation: %.3f\nIndividual correlation: %.3f\nInflation factor: %.0f×\n",
+  eco_cor, ind_cor, abs(eco_cor / ind_cor)
+))
+```
+
+```{r eco-fallacy-plot}
+tibble(
+  area_pct_minority = area_pct_minority,
+  area_income       = area_income
+) %>%
+  ggplot(aes(x = area_pct_minority, y = area_income)) +
+  geom_point(colour = "steelblue", size = 2.5, alpha = 0.8) +
+  geom_smooth(method = "lm", colour = "red3", se = TRUE) +
+  scale_x_continuous(labels = percent_format()) +
+  labs(
+    title   = "Ecological Correlation: Area Income vs. Minority Share",
+    subtitle = sprintf("r = %.3f at area level — an ecological correlation, not an individual one",
+                       eco_cor),
+    x       = "Area-Level Minority Population Share",
+    y       = "Area Median Income (simulated)",
+    caption = "Robinson (1950) ecological fallacy: area-level r ≠ individual-level r"
+  ) +
+  theme_minimal()
+```
+
+**The rule**: always be explicit about the level of inference. The ecological fallacy is an *inference error*, not a data error. The area-level data and correlation are perfectly valid at the area level — the error occurs only when that correlation is interpreted as if it applied to individuals. The correct inference from a positive ecological correlation between minority share and poverty is: *areas with higher minority population shares tend to have lower average incomes*, for reasons that include historical discrimination, disinvestment, and spatial sorting. This says nothing directly about the income of any individual person.
+
+---
+
+# Spatial Autocorrelation: Moran's I
+
+## Building the Spatial Weights Matrix
+
+Before computing any spatial statistic, we must specify a **spatial weights matrix** \(W\) that encodes which areas are "neighbors." Queen contiguity (sharing any boundary point, including corners) and rook contiguity (sharing a boundary edge only) are the most common choices for polygon data. The choice is substantive: queen contiguity produces more neighbors per unit, which tends to smooth the spatial lag more aggressively.
+
+```{r weights-matrix}
+# Queen contiguity (default for poly2nb)
+nb <- poly2nb(nc, queen = TRUE)
+lw <- nb2listw(nb, style = "W", zero.policy = TRUE)
+
+# Summary of neighbor structure
+cat("Average number of neighbors:", round(mean(card(nb)), 2), "\n")
+cat("Min neighbors:", min(card(nb)), "\n")
+cat("Max neighbors:", max(card(nb)), "\n")
+
+# Row-standardized weights: each row sums to 1
+# This means the spatial lag is an average of neighbor values
+```
+
+## Global Moran's I
+
+Moran's I measures the overall tendency for similar values to cluster spatially:
+
+\[I = \frac{n}{\sum_{i}\sum_{j} w_{ij}} \cdot \frac{\sum_{i}\sum_{j} w_{ij}(x_i - \bar{x})(x_j - \bar{x})}{\sum_{i}(x_i - \bar{x})^2}\]
+
+Under spatial randomness (no autocorrelation), the expected value of \(I\) is \(E[I] = -1/(n-1) \approx 0\). Positive \(I\) means similar values cluster together (high-high and low-low). Negative \(I\) means dissimilar values are neighbors (high-low alternation, like a checkerboard).
+
+```{r morans-i-global}
+moran_test <- moran.test(nc$SID_rate, lw, zero.policy = TRUE)
+print(moran_test)
+
+cat(sprintf(
+  "\nMoran's I = %.4f (expected: %.4f)\np-value = %.4f\n",
+  moran_test$statistic,
+  moran_test$estimate["Expectation"],
+  moran_test$p.value
+))
+```
+
+```{r moran-plot}
+moran.plot(
+  nc$SID_rate,
+  lw,
+  zero.policy = TRUE,
+  xlab  = "SID Rate",
+  ylab  = "Spatially Lagged SID Rate",
+  main  = "Moran Scatterplot: SIDS Rate, NC Counties"
+)
+```
+
+The **Moran scatterplot** plots each county's SIDS rate (x-axis) against the average SIDS rate of its neighbors (y-axis). The slope of the regression line is Moran's I. Points in the upper-right quadrant (high-high: high rate, high-rate neighbors) and lower-left quadrant (low-low) represent clusters. Points in the upper-left and lower-right quadrants represent spatial outliers. A statistically significant positive Moran's I means high-rate counties tend to border other high-rate counties — there are geographic clusters of elevated SIDS risk, not random noise.
+
+## Local Moran's I (LISA)
+
+Global Moran's I is a single summary statistic. **Local Indicators of Spatial Association (LISA)** decompose this global measure into county-specific contributions, enabling identification of statistically significant local clusters.
+
+```{r lisa}
+lisa <- localmoran(nc$SID_rate, lw, zero.policy = TRUE)
+
+# Assign local statistics to the sf object
+nc$lisa_I <- lisa[, 1]
+nc$lisa_p  <- lisa[, 5]  # p-value (position 5 for version robustness)
+nc$lisa_sig <- nc$lisa_p < 0.05
+
+# Spatial lag for quadrant classification
+nc_lag <- lag.listw(lw, nc$SID_rate, zero.policy = TRUE)
+
+# Classify into LISA quadrants
+nc$quad <- case_when(
+  nc$SID_rate >= mean(nc$SID_rate) & nc_lag >= mean(nc_lag) ~ "HH",
+  nc$SID_rate <  mean(nc$SID_rate) & nc_lag <  mean(nc_lag) ~ "LL",
+  nc$SID_rate >= mean(nc$SID_rate) & nc_lag <  mean(nc_lag) ~ "HL",
+  nc$SID_rate <  mean(nc$SID_rate) & nc_lag >= mean(nc_lag) ~ "LH",
+  TRUE                                                        ~ "NS"
+)
+
+cat("LISA quadrant distribution:\n")
+print(table(nc$quad))
+cat("Statistically significant LISA values (p < 0.05):",
+    sum(nc$lisa_sig), "\n")
+```
+
+```{r lisa-map}
+ggplot(nc) +
+  geom_sf(aes(fill = quad), colour = "white", linewidth = 0.2) +
+  scale_fill_manual(
+    values = c(
+      "HH" = "red3",
+      "LL" = "steelblue",
+      "HL" = "pink",
+      "LH" = "lightblue",
+      "NS" = "grey90"
+    ),
+    labels = c(
+      "HH" = "High-High (hotspot)",
+      "LL" = "Low-Low (coldspot)",
+      "HL" = "High-Low (outlier)",
+      "LH" = "Low-High (outlier)",
+      "NS" = "Not Significant"
+    )
+  ) +
+  labs(
+    title   = "LISA Cluster Map: SIDS Rate, NC 1974–1978",
+    fill    = "LISA Cluster",
+    caption = "p < 0.05 for HH and LL clusters; queen contiguity weights"
+  ) +
+  theme_minimal()
+```
+
+**HH clusters (red)**: counties with high SIDS rates surrounded by other high-rate counties — geographic hotspots of infant mortality risk. These are the priority areas for public health intervention. **LL clusters (blue)**: counties with low rates surrounded by low-rate neighbors — coldspots of risk. **HL and LH**: spatial outliers — a county that is much higher or lower than its neighbors, suggesting a local anomaly rather than a regional pattern. **NS**: no statistically significant local clustering.
+
+---
+
+# Kernel Density Estimation
+
+When data are point events (crime incidents, disease cases, birth locations) rather than polygon aggregates, **kernel density estimation (KDE)** provides a continuous surface of event intensity. KDE smooths discrete points into a continuous probability density using a kernel function (usually Gaussian) with a bandwidth parameter that controls the degree of smoothing.
+
+```{r kde}
+set.seed(42)
+nc_bbox <- st_bbox(nc)
+
+# Simulate 300 point events within NC bounding box
+event_points <- tibble(
+  x = runif(300, nc_bbox["xmin"], nc_bbox["xmax"]),
+  y = runif(300, nc_bbox["ymin"], nc_bbox["ymax"])
+)
+
+ggplot() +
+  geom_sf(data = nc, fill = "grey92", colour = "white", linewidth = 0.3) +
+  stat_density_2d_filled(
+    data  = event_points,
+    aes(x = x, y = y, fill = after_stat(level)),
+    alpha = 0.65,
+    bins  = 8
+  ) +
+  scale_fill_viridis_d(option = "plasma", name = "Density") +
+  labs(
+    title   = "Kernel Density Estimation: Simulated Events over NC Counties",
+    caption = "300 uniformly distributed simulated events; Gaussian kernel"
+  ) +
+  theme_minimal()
+```
+
+In practice, KDE is used in **crime hotspot mapping** (identifying areas of concentrated crime incidence), **disease surveillance** (detecting disease clusters before areal aggregation obscures them), and **ecological research** (species distribution modeling). The bandwidth is the critical tuning parameter: too small and the surface is spiky and noisy; too large and real clusters are blurred. Cross-validation or plug-in bandwidth selectors (Scott's rule, Silverman's rule) provide principled defaults.
+
+---
+
+# Segregation Indices
+
+**Residential segregation** is one of the most consequential spatial phenomena in American social science. Two scalar indices dominate:
+
+The **Dissimilarity Index (D)** measures the evenness of distribution:
+
+\[D = \frac{1}{2} \sum_{i=1}^{n} \left| \frac{b_i}{B} - \frac{w_i}{W} \right|\]
+
+where \(b_i\) and \(w_i\) are the minority and majority populations in area \(i\), and \(B, W\) are total minority and majority populations. Range: 0 (perfect integration) to 1 (complete segregation). Values above 0.6 are conventionally classified as high segregation. Historical U.S. cities: Detroit 0.79, Chicago 0.75, Milwaukee 0.82 (2010 Census).
+
+The **Exposure Index (P\*)** measures the probability that a randomly chosen minority group member shares an area with a majority group member:
+
+\[P^* = \sum_{i=1}^{n} \frac{b_i}{B} \cdot \frac{w_i}{t_i}\]
+
+where \(t_i\) is the total population of area \(i\). P* is sensitive to the relative sizes of the groups, while D is not.
+
+```{r segregation}
+if (has_key) {
+  # With API key: compute from ACS tract-level data
+  # (Code shown for reference; uncomment and run with valid key)
+  # acs_data <- get_acs(
+  #   geography = "tract",
+  #   state     = "NC",
+  #   variables = c(total_pop = "B03002_001", white_pop = "B03002_003",
+  #                 black_pop = "B03002_004"),
+  #   year      = 2022, geometry = TRUE
+  # )
+  cat("API key detected — ACS segregation code available (uncomment above)\n")
+} else {
+  # Without API key: simulate race/population using nc county data
+  set.seed(42)
+  nc$pop_total    <- nc$BIR74
+  nc$pop_minority <- round(nc$pop_total * runif(nrow(nc), 0.05, 0.60))
+  nc$pop_majority <- nc$pop_total - nc$pop_minority
+
+  # Dissimilarity Index (D)
+  B <- sum(nc$pop_minority)
+  W <- sum(nc$pop_majority)
+  D <- 0.5 * sum(
+    abs(nc$pop_minority / B - nc$pop_majority / W)
+  )
+
+  # Exposure Index (P*)
+  P_star <- sum(
+    (nc$pop_minority / B) * (nc$pop_majority / nc$pop_total)
+  )
+
+  cat(sprintf(
+    "Dissimilarity Index (D): %.3f\nExposure Index (P*):    %.3f\n\n",
+    D, P_star
+  ))
+  cat("Interpretation:\n")
+  cat(sprintf(
+    "  D = %.3f → %.0f%% of the minority population would need to move\n  to achieve perfect distributional evenness across NC counties.\n",
+    D, D * 100
+  ))
+  cat(sprintf(
+    "  P* = %.3f → a randomly chosen minority-group member shares their\n  county with a majority-group member with probability %.1f%%.\n",
+    P_star, P_star * 100
+  ))
+}
+```
+
+Note that these are **county-level** indices. Actual residential segregation operates primarily at the **census tract** or **block group** level, where the patterns are far more severe. County-level D will be substantially lower than tract-level D for the same population, illustrating the modifiable areal unit problem: the choice of spatial unit changes the measured quantity.
+
+---
+
+# Spatial Regression
+
+## Motivation and Diagnostic Tests
+
+When the residuals of an OLS regression exhibit spatial autocorrelation, the standard errors are biased (usually downward), making t-tests anti-conservative. Two remedies exist: (1) the **Spatial Autoregressive (SAR / spatial lag) model**, which models spatial dependence in the *outcome*; and (2) the **Spatial Error Model (SEM)**, which models spatial dependence in the *error term*.
+
+The **Robust Lagrange Multiplier tests** (Anselin et al. 1996) provide a principled diagnostic: run OLS, compute the LM diagnostics, and choose the spatial model that has the more significant robust LM statistic.
+
+```{r ols-baseline}
+# OLS: SIDS rate as function of nonwhite birth rate
+ols_fit <- lm(SID_rate ~ NWBIR74, data = nc)
+summary(ols_fit)
+```
+
+```{r lm-tests}
+# Robust Lagrange Multiplier tests for spatial dependence
+lm_tests <- lm.RStests(
+  ols_fit, lw,
+  test        = c("RLMlag", "RLMerr"),
+  zero.policy = TRUE
+)
+print(lm_tests)
+```
+
+If `RLMlag` (robust LM lag) has a lower p-value, prefer the SAR model. If `RLMerr` (robust LM error) is more significant, prefer SEM. If both are significant, fit both and compare AIC.
+
+## Spatial Autoregressive Model (SAR / Spatial Lag)
+
+The SAR model is:
+
+\[y = \rho W y + X\beta + \varepsilon\]
+
+The **spatial lag** \(Wy\) is the average of neighboring counties' SIDS rates. The coefficient \(\rho\) (rho) captures spatial dependence in the outcome: if county A has a high rate because its neighbors have high rates, \(\hat\rho > 0\). This implies a **substantive spatial process** — the outcome in one place is caused (at least partly) by outcomes in neighboring places. Contagion, diffusion, and spatial spillovers are all SAR mechanisms.
+
+```{r sar-model}
+sar_fit <- lagsarlm(
+  SID_rate ~ NWBIR74,
+  data        = nc,
+  listw       = lw,
+  zero.policy = TRUE
+)
+summary(sar_fit)
+```
+
+## Spatial Error Model (SEM)
+
+The SEM is:
+
+\[y = X\beta + u, \quad u = \lambda W u + \varepsilon\]
+
+The spatial parameter \(\lambda\) (lambda) captures dependence in the **error term**: unmeasured factors that vary spatially but are not caused by neighbors' outcomes. This is the appropriate model when spatial autocorrelation in residuals reflects missing spatially-patterned covariates (e.g., environmental exposures, historical land use) rather than genuine contagion.
+
+```{r sem-model}
+sem_fit <- errorsarlm(
+  SID_rate ~ NWBIR74,
+  data        = nc,
+  listw       = lw,
+  zero.policy = TRUE
+)
+summary(sem_fit)
+```
+
+## Model Comparison
+
+```{r model-comparison}
+tibble(
+  Model = c("OLS", "SAR (spatial lag)", "SEM (spatial error)"),
+  AIC   = c(AIC(ols_fit), AIC(sar_fit), AIC(sem_fit)),
+  Notes = c(
+    "Baseline; ignores spatial structure; SEs biased if residuals autocorrelated",
+    "Spatial dependence in Y; ρ = spillover/contagion coefficient",
+    "Spatial dependence in errors; λ = nuisance autocorrelation in unobserved factors"
+  )
+) %>%
+  kbl(caption = "Spatial Regression Model Comparison", digits = 2) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  column_spec(3, width = "45%")
+```
+
+**Interpretation guide**: The model with the lowest AIC is preferred. A significant \(\hat\rho\) in the SAR model implies a genuine spatial diffusion process — being surrounded by high-rate counties *causes* elevated SIDS rates, net of other covariates. This might occur through shared environmental exposures that spread across county lines, regional healthcare system capacity, or diffusion of health behaviors. A significant \(\hat\lambda\) in the SEM suggests that unmeasured spatially-varying confounders (e.g., regional economic conditions, historical healthcare infrastructure) are driving both the SIDS rates and their spatial clustering. The substantive implications differ markedly: the SAR finding calls for regional intervention; the SEM finding calls for identifying and controlling the missing confounder.
+
+---
+
+# Multilevel and Spatial Integration
+
+Social science data is almost always hierarchically structured: individuals are nested within households, which are nested within census tracts, which are nested within counties, which are nested within states. Standard OLS regression ignores this structure, treating county-level and individual-level variance as undifferentiated. Two methods address the problem:
+
+**Mixed-effects models (multilevel models, MLMs)**: add random effects for each level of the hierarchy, allowing intercepts (and optionally slopes) to vary across units. The `lme4` package is the standard R implementation.
+
+**Spatially-filtered multilevel models**: combine MLM random effects with spatial filtering (removing spatially autocorrelated components from predictors using Moran eigenvectors) to handle both hierarchical clustering and spatial autocorrelation simultaneously.
+
+```{r mlm-conceptual, eval=FALSE}
+# Conceptual MLM — eval=FALSE (requires individual-level data not in this dataset)
+# library(lme4)  # install.packages("lme4") if needed
+mlm_fit <- lmer(
+  health_outcome ~ income + education + (1 | county) + (1 | state),
+  data = individual_data
+)
+# The random intercept for county captures unmeasured spatial heterogeneity
+# at the county level — but does NOT model spatial autocorrelation of those
+# random effects. Counties are treated as exchangeable in MLM.
+summary(mlm_fit)
+```
+
+**Critical distinction**: MLMs handle *clustering and nesting* (observations within the same county are more similar than observations in different counties). Spatial regression handles *spatial autocorrelation* (nearby counties are more similar than distant counties). These are different problems. A complete analysis of spatially structured hierarchical data may require *both* — a spatially-filtered multilevel model that accounts for nesting in geographic units AND autocorrelation across those units.
+
+The most powerful approach for observational spatial data is to combine:
+
+1. **MLM random effects** for individual-county clustering.
+2. **Spatial lag or spatial error terms** for cross-county autocorrelation in outcomes or residuals.
+3. **Temporal panel data** (repeated cross-sections or individual longitudinal data) to enable difference-in-differences or fixed-effects identification strategies that control for all time-invariant spatial confounders.
+
+---
+
+# Five Disciplinary Perspectives
+
+## 1. Sociology: Collective Efficacy and Concentrated Disadvantage
+
+Sampson, Raudenbush, and Earls (1997) — published in *Science* — measured **collective efficacy**: a neighborhood-level construct combining social cohesion (willingness of neighbors to help each other) and informal social control (willingness to intervene in neighborhood problems). They showed that concentrated poverty and residential instability predicted *low collective efficacy*, which in turn predicted *high violent crime rates*, controlling for individual-level risk factors.
+
+This is a compounding spatial mechanism: poverty concentrates spatially (Wilson 1987) → residential instability follows → collective efficacy collapses → crime clusters geographically. Standard OLS on individual data would never detect this mechanism because it operates entirely at the neighborhood level.
+
+```{r collective-efficacy-sim}
+set.seed(42)
+# Simulate a collective efficacy variable correlated with SID_rate
+# as a stylized illustration of Sampson's mechanism
+nc$collective_efficacy <- 10 - 0.8 * nc$SID_rate + rnorm(nrow(nc), 0, 1.5)
+
+# Moran's I for simulated collective efficacy
+ce_moran <- moran.test(nc$collective_efficacy, lw, zero.policy = TRUE)
+cat(sprintf(
+  "Moran's I for collective efficacy: %.4f (p = %.4f)\n",
+  ce_moran$statistic, ce_moran$p.value
+))
+cat("Interpretation: spatial clustering", ifelse(ce_moran$p.value < 0.05, "IS", "is NOT"),
+    "statistically significant.\n")
+```
+
+## 2. Criminology: Crime Hotspot Mapping
+
+Environmental criminology (Cohen & Felson 1979; Brantingham & Brantingham 1984) argues that crime concentrates at specific places — **hot spots** — determined by the convergence of motivated offenders, suitable targets, and absence of capable guardians. LISA analysis operationalizes hotspot identification: HH clusters in a violent crime map are empirically identified hotspots.
+
+Routine activities theory predicts that hotspot patterns change predictably across time of day and day of week. Modern policing (evidence-based crime reduction) uses KDE and LISA to deploy resources to geographic hotspots — a policy application of spatial methods with real equity implications (Weisburd & Braga 2019).
+
+## 3. Public Health: Spatial Epidemiology and Environmental Justice
+
+**Spatial epidemiology** maps disease incidence and identifies environmental risk factors through geographic analysis. The NC SIDS data in this module is a classic spatial epidemiology case. CDC PLACES provides census-tract-level prevalence estimates for 36 chronic disease measures across all U.S. counties, enabling fine-grained spatial public health analysis.
+
+**Environmental justice** research quantifies the spatial overlap between pollution burden (from EPA's EJScreen) and demographic characteristics. A consistent finding: communities of color and low-income communities bear disproportionate pollution burdens — a pattern only visible through spatial analysis. EJScreen's composite environmental justice index uses spatial overlays of pollution exposure data and census demographics.
+
+## 4. Political Science: Electoral Geography and Gerrymandering
+
+The same vote share can look dramatically different on a standard geographic map vs. a **cartogram** (where geographic area is rescaled to population size). The geographic map exaggerates rural areas (large area, few people) and understates urban areas (small area, many people) — a systematic visual distortion of electoral outcomes.
+
+**Gerrymandering** is spatial manipulation: legislative district boundaries drawn to dilute or concentrate specific partisan or demographic groups. Detecting partisan gerrymandering requires spatial analysis: compute county-level partisan lean, then simulate alternative district boundary sets using Markov chain methods, and test whether the enacted map is an outlier in the distribution of simulated maps' partisan outcomes.
+
+```{r electoral-geography}
+set.seed(42)
+# Simulate county-level partisan lean for NC illustration
+nc$dem_share <- pmin(pmax(
+  rnorm(nrow(nc), mean = 0.50, sd = 0.12),
+  0.20
+), 0.85)
+
+ggplot(nc) +
+  geom_sf(aes(fill = dem_share), colour = "white", linewidth = 0.15) +
+  scale_fill_gradient2(
+    low      = "red3",
+    mid      = "white",
+    high     = "steelblue",
+    midpoint = 0.5,
+    labels   = percent_format(),
+    name     = "Dem. Share"
+  ) +
+  labs(
+    title   = "Simulated County-Level Democratic Vote Share, NC",
+    caption = "Simulated data for illustration only"
+  ) +
+  theme_minimal()
+```
+
+## 5. Economics: Agglomeration and Place-Based Policy
+
+**Agglomeration economies** — the productivity benefits of geographic clustering — are one of the best-established findings in urban economics. Firms and workers cluster spatially because proximity generates knowledge spillovers, enables labor market pooling, and reduces supplier search costs. The productivity premium of working in a major metropolitan area over a rural area is large and persistent (Glaeser & Gottlieb 2009).
+
+**Place-based policies** (enterprise zones, opportunity zones, empowerment zones) attempt to redirect agglomeration benefits to disadvantaged areas. Evaluating them requires spatial DiD designs: compare outcomes in treated zones to untreated zones *within the same city* before and after policy implementation, controlling for pre-trends and spatial spillovers to neighboring areas. The spatial analysis is not optional here — ignoring that untreated neighboring areas may benefit from spillovers biases the estimated treatment effect.
+
+---
+
+# Real-World Anchors: Wilson and Sampson
+
+Two scholars more than any others established spatial analysis as central to American sociology:
+
+**William Julius Wilson** (1987), *The Truly Disadvantaged*: Wilson argued that post-1970 deindustrialization created a new form of urban poverty qualitatively different from earlier poverty — not just low income, but **spatial isolation** from employment networks, middle-class role models, and functioning institutions. The mechanism is geographic: when middle-class Black families left inner-city neighborhoods following the Civil Rights Act, they took with them the social infrastructure (churches, civic organizations, professional networks) that had sustained community life. CSS replication using ACS data and spatial regression can test Wilson's core mechanism today: does geographic isolation from employment centers predict poverty rates, net of individual-level factors?
+
+**Robert Sampson** (1997), Science paper on collective efficacy: Sampson's methodological contribution was embedding **neighborhood-level survey measurement** in a spatial analytical framework. Individuals were surveyed about neighborhood-level constructs (collective efficacy), and those survey responses were then linked to geographic crime data. This compound design — individual surveys nested in spatial units — is the model for contemporary neighborhood-effects research. The key finding (collective efficacy mediates the effect of concentrated disadvantage on crime) required both the multilevel survey design (to measure neighborhood constructs) and the spatial framework (to account for spatial clustering of outcomes and predictors).
+
+---
+
+# Spatial Dataset Gallery
+
+```{r datasets-table}
+tibble(
+  Dataset            = c("ACS + TIGER/Line",
+                         "nc (sf package)",
+                         "CDC PLACES",
+                         "MIT Election Data Lab",
+                         "EPA EJScreen",
+                         "Opportunity Insights",
+                         "FBI Uniform Crime Reporting"),
+  Description        = c(
+    "American Community Survey 5-yr estimates at tract/block-group level; geometry via tigris; access via tidycensus",
+    "Built-in NC county health data (SIDS, births, nonwhite births); no API key required",
+    "Tract-level prevalence of 36 chronic diseases and health risk behaviors for all US counties",
+    "County- and precinct-level US election results 1976–2022; open access",
+    "Composite environmental justice index: pollution burden × demographic vulnerability at tract level",
+    "Economic mobility, intergenerational income data, neighborhood characteristics; Raj Chetty lab",
+    "County-level violent and property crime rates 1960–2019; note: voluntary reporting, missing data issues"
+  ),
+  Access             = c(
+    "tidycensus::get_acs(); requires free API key",
+    "system.file('shape/nc.shp', package='sf')",
+    "chronicdata.cdc.gov/500-Cities-PLACES",
+    "electionlab.mit.edu/data",
+    "ejscreen.epa.gov/download",
+    "opportunityinsights.org/data",
+    "ucr.fbi.gov; also available via ICPSR"
+  )
+) %>%
+  kbl(caption = "Spatial Datasets for Social Science Research") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  column_spec(2, width = "40%")
+```
+
+---
+
+# Exercises
+
+**Exercise 1.** Map `SID_rate` in NC using three different Viridis color palettes: `viridis` (default), `magma`, and `plasma`. Arrange them side by side using `patchwork` or `cowplot`. Which palette most clearly communicates the spatial variation? Consider: perceptual uniformity, colorblind accessibility, and print legibility.
+
+*Hint*: Use `scale_fill_viridis_c(option = "viridis")`, `option = "magma"`, and `option = "plasma"`. The Viridis family is designed to be perceptually uniform and colorblind-safe.
+
+---
+
+**Exercise 2.** Run Global Moran's I for `SID_rate` using **queen contiguity** (already done above) and **rook contiguity** (shared edges only, set `queen = FALSE` in `poly2nb()`). Create a table comparing the two \(I\) statistics and p-values. Which produces more neighbors on average? Which is more appropriate for NC counties, and why?
+
+*Hint*: `poly2nb(nc, queen = FALSE)` gives rook contiguity. Think about what county boundaries look like — do diagonal corner-touches between counties constitute meaningful spatial adjacency for a health outcome?
+
+---
+
+**Exercise 3.** Compare OLS, SAR, and SEM models for `SID_rate ~ NWBIR74`. Present results in a single table showing: coefficient on `NWBIR74`, spatial parameter (\(\rho\) or \(\lambda\)), AIC, and a one-sentence interpretation. Which model wins on AIC? What does the winning model's spatial parameter tell us about the *mechanism* generating the SIDS clustering?
+
+*Hint*: The spatial parameter tells you whether the autocorrelation is in the outcome (SAR: contagion/spillover interpretation) or in unmeasured confounders (SEM: omitted variable interpretation). These have very different policy implications.
+
+---
+
+**Exercise 4.** Compute the Dissimilarity Index (D) for the simulated NC county-level race data. Then recompute D after changing the `runif` bounds for `pop_minority` share from `(0.05, 0.60)` to `(0.20, 0.40)` — a more evenly distributed population. How does D change? Why? Interpret the original D value relative to Massey & Denton's (1993) historical benchmarks for U.S. metropolitan segregation.
+
+*Hint*: Massey & Denton classify D > 0.60 as hypersegregation. D < 0.30 is low segregation. D in the 0.30–0.60 range is moderate.
+
+---
+
+**Exercise 5.** Design a study combining spatial analysis with **one other CSS method** from this course. Specify: (a) research question; (b) data sources and spatial unit; (c) what spatial method you use and why; (d) what the second method adds; (e) what identification challenges you face and how you would address them.
+
+*Example direction* (do not copy): "Do neighborhoods with concentrated poverty produce more negative sentiment in local news coverage? Spatial: ACS tract-level poverty rates with LISA clustering. Text: sentiment analysis of local newspaper articles geo-coded to coverage area. Integration: match LISA HH-cluster tracts to article-coverage areas; estimate whether HH-cluster areas have lower sentiment, controlling for crime rates."
+
+---
+
+# Further Reading
+
+| Reference | Topic | DOI / URL |
+|-----------|-------|-----------|
+| Anselin (1995) *Geographical Analysis* | LISA statistics | [10.1111/j.1538-4632.1995.tb00338.x](https://doi.org/10.1111/j.1538-4632.1995.tb00338.x) |
+| Pebesma (2018) *R Journal* | sf package for simple features | [10.32614/RJ-2018-009](https://doi.org/10.32614/RJ-2018-009) |
+| Sampson et al. (1997) *Science* | Collective efficacy and crime | [10.1126/science.277.5328.918](https://doi.org/10.1126/science.277.5328.918) |
+| Robinson (1950) *American Sociological Review* | Ecological fallacy | [10.2307/2087176](https://doi.org/10.2307/2087176) |
+| Walker (2023) *tidycensus* documentation | ACS + spatial data in R | [walker-data.com/tidycensus](https://walker-data.com/tidycensus/) |
+| EPA EJScreen | Environmental justice mapping tool | [ejscreen.epa.gov](https://ejscreen.epa.gov/) |
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

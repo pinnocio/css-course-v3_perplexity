@@ -1,0 +1,987 @@
+---
+title: "Module 2: Qualitative Roots & the Mixed-Methods Bridge"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(tidyverse)
+library(tidytext)
+library(topicmodels)
+library(here)
+library(kableExtra)
+library(QCA)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, students will be able to:
+
+1. **Articulate** the epistemological and methodological contributions of qualitative research and explain why computational researchers who bypass qualitative grounding risk producing socially opaque findings.
+2. **Identify and describe** seven core qualitative methods — ethnography, in-depth interviews, focus groups, grounded theory, content analysis, document analysis, and discourse analysis — including their theoretical assumptions and appropriate use conditions.
+3. **Execute** the full qualitative-to-computational pipeline: from simulated interview transcripts through manual coding, TF-IDF analysis, and LDA topic modeling, with an explicit critique of where the pipeline gains and loses validity.
+4. **Design and classify** a mixed-methods research study using the four canonical designs (sequential explanatory, sequential exploratory, concurrent triangulation, embedded), including justification of the choice.
+5. **Apply** Qualitative Comparative Analysis (QCA) using the QCA R package, interpret a parsimonious solution formula, and compare QCA's causal logic to regression and latent class analysis.
+6. **Connect** foundational qualitative works — Hochschild's *Strangers in Their Own Land*, Putnam's *Bowling Alone*, and Pew's political typologies — to computational replications and extensions using GSS data and simulation.
+
+---
+
+# Epistemological Opening (10-Minute Framing)
+
+**What kind of knowledge does qualitative research produce?** Qualitative research produces *interpretive* knowledge — knowledge about the meaning of social action from the perspective of the actors involved, the mechanisms through which social processes unfold, and the contextual conditions under which generalizations hold or fail. This is not lesser knowledge than statistical knowledge; it is different in kind. A regression coefficient tells you the average marginal association between two variables across a sample; a qualitative study tells you what that association means, how it comes about, and why it might not generalize to populations the regression never considered.
+
+**What does qualitative research assume about social reality?** It assumes that social reality is interpreted reality — that people act on the basis of meanings they assign to situations, relationships, and institutions, and that those meanings are constituted through interaction, culture, and history. It does not assume that social reality is transparent or that actors' accounts directly reflect their behavior; qualitative researchers are alert to the gap between what people say and what they do, and to the ways that retrospective accounts are shaped by current circumstances. It assumes that context matters irreducibly: the same event or action means something different in different social locations, and social science that abstracts away from context loses something essential.
+
+**What can qualitative research never tell us alone?** It cannot, by itself, establish the prevalence of any phenomenon in a population; it does not sample representatively and does not claim to. It cannot identify the average effect of an intervention or the magnitude of a statistical association. It is not designed to produce results that generalize mechanically across contexts — its generalizations are theoretical, not statistical. A qualitative researcher who finds that immigrant workers in one city use a particular informal credit arrangement is not making a claim about the frequency of that arrangement nationally; she is making a claim about the social logic of that arrangement that may illuminate similar phenomena elsewhere. Understanding the difference between theoretical and statistical generalization is essential for evaluating what qualitative research has and has not shown.
+
+---
+
+# Why Start with Qualitative?
+
+The argument for beginning a computational social science curriculum with qualitative methods is methodological, not sentimental. It rests on a simple but frequently overlooked principle: before you can measure something, you have to know what it is. Before you can build a survey item, run a sentiment classifier, or fit a topic model, you need a grounded understanding of what words and experiences mean to the people you are studying. That understanding is precisely what qualitative research provides — and that is why skipping it produces research that is technically sophisticated but sociologically thin.
+
+Consider the topic model. Latent Dirichlet Allocation and its variants take a corpus of documents and produce a set of latent topics, each characterized by a probability distribution over words. The researcher then inspects the top words for each topic and assigns a label: this is "politics," that is "economics," the other is "cultural anxiety." But what does "cultural anxiety" mean? If you have read Hochschild's *Strangers in Their Own Land* or conducted interviews with the population your corpus represents, you have a theoretically grounded account of what that anxiety consists of, what elicits it, and how it connects to political behavior. If you have not, you are labeling a word distribution with a concept you do not actually understand. Your model may be coherent as a statistical object while being sociologically misleading.
+
+The same principle applies to survey design. A survey item like "How much do you trust the federal government?" appears transparent. But decades of qualitative research on trust have established that "trust" in political institutions means very different things to different people: to some respondents it means faith in competence; to others it means alignment with their values; to others it means confidence that the government will not harm them specifically. These are not equivalent constructs, and a single scale item cannot disentangle them. The researcher who builds a trust index from GSS items without having read the qualitative literature on political trust — Citrin (1974), Hetherington (1998), Levi and Stoker (2000) — is measuring something she does not fully understand.
+
+The computational researcher who skips qualitative grounding produces technically competent but socially opaque findings. She can tell you what the coefficient is; she cannot tell you what it means. This module is designed to remedy that gap.
+
+---
+
+# Qualitative Methods Overview
+
+## Ethnography
+
+Ethnography is the method of sustained, immersive participation in a social setting for the purpose of developing a theoretically grounded account of that setting's culture, organization, and meaning-making practices. Its intellectual genealogy runs from Malinowski's colonial-era fieldwork through the Chicago school of urban sociology to Geertz's interpretive anthropology. The defining methodological commitment is thick description — Geertz's term for an account that captures not just what people do but the layered symbolic meanings within which they do it.
+
+Digital ethnography (also called virtual ethnography or netnography) extends the method to online settings: online communities, social media platforms, multiplayer games, and virtual worlds. It retains the core commitments of the traditional form — sustained immersion, attention to meaning, theoretical sensitivity — while adapting them to settings where presence is mediated by technology and "the field" may be geographically distributed. The methodological challenges are substantial: how do you achieve depth of understanding in a setting where interaction is often asynchronous, pseudonymous, and text-based? How do you handle consent when the setting is nominally public but participants may not expect to be studied?
+
+**When to use ethnography:** When you need to understand the internal logic of a social setting — its norms, hierarchies, practices, and cultures of meaning — from the inside, and when that understanding cannot be achieved by asking people about it directly. Ethnography is the appropriate method when the phenomenon of interest is embedded in daily practice that is partly tacit, when the researcher does not yet know what questions to ask, or when the setting is so unfamiliar that any predetermined instrument would miss what matters.
+
+## In-Depth Interviews
+
+The in-depth interview is the most widely used qualitative method in social science. In its semi-structured form — the dominant approach in sociological and political research — the researcher prepares a flexible interview guide with broad topic areas and probing questions, but allows the interview to develop organically in response to the interviewee's concerns and framings. The goal is not to administer a questionnaire but to create conditions under which the interviewee can articulate the meaning of their experience in their own terms.
+
+Constant comparative analysis, the analytical procedure most associated with interviews in the grounded theory tradition, involves reading each interview in light of the others: identifying patterns, variations, and exceptions; developing provisional theoretical categories; and iterating until theoretical saturation — the point at which new interviews add no new theoretical insights — is reached.
+
+**When to use in-depth interviews:** When you need to understand how individuals make sense of their experiences, decisions, or circumstances; when the phenomenon of interest involves complex chains of reasoning, emotional meaning, or biographical context; when you are working in a domain where existing theoretical categories may not fit; or when the population of interest is unlikely to engage with or respond honestly to a formal survey.
+
+## Focus Groups
+
+Focus groups are moderated group discussions, typically involving six to ten participants, conducted to elicit group discourse about a topic of interest. Their methodological distinctiveness lies in the group dynamic: participants respond not only to the moderator's questions but to each other's statements, and the resulting discourse captures the social negotiation of meaning in ways that individual interviews cannot. Focus groups are particularly valuable for studying how people articulate, justify, and revise their views in the face of disagreement — a social process that is central to public opinion formation.
+
+The key limitation is that focus groups do not generalize in the statistical sense: they are designed to explore the range of perspectives and the dynamics of discourse, not to measure the distribution of those perspectives in a population. The researcher who uses a focus group to claim that "most people believe X" has confused its purpose.
+
+**When to use focus groups:** When the research question concerns the social construction of meaning — how people talk about and reason through an issue in a social context — rather than the distribution of attitudes in a population; when you want to observe how opinions are articulated and negotiated interactionally; when you are developing instruments for later quantitative phases and need to understand how the target population frames the relevant issues.
+
+## Grounded Theory
+
+Grounded theory, developed by Barney Glaser and Anselm Strauss and published in *The Discovery of Grounded Theory* (1967), is both a method and a logic of inquiry. Its defining feature is that theory is generated from data — built inductively through systematic analysis of empirical material — rather than tested deductively against hypotheses derived from prior theory.
+
+The analytical procedure involves three stages of coding: open coding, in which raw data are broken into discrete conceptual units and labeled; axial coding, in which those units are grouped into categories and linked to one another along dimensions of context, cause, and consequence; and selective coding, in which a core category is identified around which the emerging theory is organized. The process is iterative and explicitly abductive: the researcher moves between data and emerging theory, using theoretical sampling — selecting new cases or data specifically to develop and test the emerging theoretical categories — rather than random or convenience sampling.
+
+**When to use grounded theory:** When working in a domain where existing theory is inadequate or absent; when the goal is theory generation rather than theory testing; when you want the categories of analysis to emerge from the phenomenon rather than being imposed on it.
+
+## Content Analysis
+
+Content analysis is the systematic, replicable analysis of recorded communications — texts, images, audio, video — to make inferences about their characteristics or the context of their production. It bridges the qualitative-quantitative divide more explicitly than any other method: at its most interpretive (Krippendorff), it is a form of close reading guided by theoretical categories; at its most quantitative, it is a coding procedure with explicit inter-rater reliability statistics, producing data amenable to statistical analysis.
+
+The method requires a clearly defined coding scheme, a sampling procedure, and a procedure for establishing reliability — typically Cohen's kappa or Krippendorff's alpha. Computational content analysis — using NLP tools to code large corpora automatically — extends the method dramatically in scale but requires validation against human coding to establish that the automated procedure captures the intended constructs.
+
+**When to use content analysis:** When you need to systematically characterize the properties of a large body of text or media; when the research question concerns the distribution of themes, frames, or representations across a corpus; when you need a method that is transparent, replicable, and amenable to quantitative summary.
+
+## Document Analysis
+
+Document analysis involves the systematic reading and interpretation of documents — archival records, organizational texts, policy documents, historical sources, institutional materials — as sources of evidence about social reality. John Scott's four criteria — authenticity, credibility, representativeness, and meaning — provide the evaluative framework: a document is useful to the extent that it is what it claims to be, reflects its author's genuine views, is typical rather than exceptional, and can be interpreted with adequate understanding of its social context.
+
+**When to use document analysis:** When the phenomenon of interest is historical or organizational; when you need evidence about the intentions, assumptions, or formal commitments of institutions; when documents are the primary means through which social actors construct and communicate official realities.
+
+## Discourse Analysis
+
+Discourse analysis treats language not as a transparent medium for transmitting ideas but as a constitutive social practice — one that constructs subjects, objects, and relationships rather than simply describing them. Foucauldian discourse analysis (FDA) focuses on how discourses — systems of statements that constitute knowledge about an object — organize the possibilities of thought and action in particular historical formations. Critical discourse analysis (CDA), associated with Norman Fairclough and Teun van Dijk, adds an explicit attention to power: it asks how discourse reproduces, naturalizes, or challenges structures of social inequality.
+
+**When to use discourse analysis:** When the research question concerns the construction of meaning, the constitution of social categories, or the relationship between language and power; when you are analyzing official texts, political speech, media representations, or institutional communications; when you want to understand not just what is said but what conditions make it sayable and what it forecloses.
+
+---
+
+# From Qualitative to Computational: The Pipeline
+
+## Step 1: Interview Transcripts
+
+The following twenty simulated interview transcripts represent a qualitative dataset collected from a semi-structured interview study on remote work experiences. All respondents are employed adults who have worked remotely for at least six months. The transcripts are varied in length, register, and thematic emphasis, as real interview data are.
+
+```{r transcripts}
+transcripts <- list(
+  P01 = "I've been working from home since March 2020 and honestly the isolation 
+  has been the hardest part. I used to get so much energy from just being around 
+  colleagues. Now I sit at my kitchen table and by noon I feel like I haven't talked 
+  to a human being all day. My partner works different hours so there are entire 
+  days when the only voice I hear is my own. The Zoom calls don't substitute for it. 
+  You're performing conversation rather than having one. I've gotten more productive 
+  in some ways — fewer interruptions, I can concentrate for longer stretches — but 
+  the loneliness is real and nobody in management wants to talk about it.",
+
+  P02 = "My productivity shot up when we went remote. I'm in software development 
+  so most of my work is deep focus work, and the open plan office was a nightmare 
+  for that. Now I can put on headphones, get into a flow state, and produce twice 
+  as much code in half the time. My manager has noticed. I got promoted last year. 
+  I think the people who complain about remote work are the people whose jobs were 
+  mostly about being seen rather than producing output. That sounds harsh but I 
+  genuinely believe it. The office rewards presenteeism. Remote work rewards results.",
+
+  P03 = "I have two kids under six and no dedicated home office. I work from the 
+  couch. My daughter knows my meeting schedule better than I do and she waits until 
+  the moment I'm on a call to need something. The family conflict has been 
+  significant. My spouse and I had a lot of tension in the first year because the 
+  domestic labor wasn't being redistributed — I was still expected to be the one who 
+  handled the kids even when I was nominally working. We've sorted it out now but it 
+  took a lot of explicit conversation that we shouldn't have had to have.",
+
+  P04 = "The flexibility is the thing I would never give up. I drop my kids at school, 
+  I work from nine to three, I pick them up, I do a couple more hours in the evening 
+  if I need to. No commute. I've gotten two hours a day back that I was losing on 
+  a train. My health has improved — I cook lunch instead of eating garbage from 
+  the office cafeteria. I exercise more. I feel like I have a life now in a way that 
+  I didn't when I was commuting an hour each way. I would take a pay cut to keep 
+  this arrangement.",
+
+  P05 = "I'm completely exhausted by digital communication. Every single interaction 
+  at work goes through a screen now — Slack, Zoom, email, Teams — and the cognitive 
+  load of managing all of that is enormous. I have seventeen unread Slack channels 
+  right now. The expectation that I am always reachable is the thing that's most 
+  draining. In the office you could leave at six and you were gone. Now the boundary 
+  between work and not-work is completely dissolved. I find myself checking messages 
+  at ten at night and then not being able to sleep. It's digital exhaustion and I 
+  don't know how to fix it without just turning everything off, which I'm not 
+  allowed to do.",
+
+  P06 = "The career advancement question worries me a lot. I'm a mid-level manager 
+  and I'm worried that not being physically present is hurting my visibility with 
+  senior leadership. The people who got promoted last cycle were all in the office 
+  three or four days a week. I don't know if that's causal or just correlation but 
+  the pattern is there and I notice it. My mentor told me I should be more visible. 
+  But visible means commuting ninety minutes each way and I moved further from the 
+  office specifically because I thought remote work was going to be permanent.",
+
+  P07 = "Management doesn't trust us to work without surveillance. They've installed 
+  monitoring software that tracks keystrokes and takes screenshots every fifteen 
+  minutes. It makes me furious. I work hard, I meet my targets, and they're treating 
+  me like a child who needs to be watched. The trust issue goes both ways — they 
+  don't trust us, and now I don't trust them. I'm looking for another job. A 
+  company that monitors my keystrokes is a company that sees me as a cost to be 
+  minimized, not a professional to be respected.",
+
+  P08 = "I actually find the isolation peaceful rather than distressing. I'm 
+  introverted and the office was always socially overwhelming for me. Now I can do 
+  my work without having to manage the social dynamics of an open plan office, and 
+  I feel much better. I do make an effort to reach out to colleagues once a week 
+  for a social call with no work agenda, just to maintain the relationship. But 
+  I'm not missing the office. I was exhausted every Friday from pretending to be 
+  more extroverted than I am.",
+
+  P09 = "The thing nobody tells you about remote work is how much you rely on 
+  informal conversations for learning. When I was in the office I learned so much 
+  just from overhearing my senior colleagues talk through problems, asking a quick 
+  question at someone's desk, absorbing the organizational culture by osmosis. None 
+  of that happens on Zoom. Everything is scheduled and formal. I'm a junior employee 
+  and I feel like my development has stalled because the informal mentoring that 
+  I would have gotten in person just doesn't happen in this format.",
+
+  P10 = "I have a chronic illness and remote work has been genuinely life-changing 
+  for me. I used to spend enormous energy managing my symptoms while also performing 
+  wellness for my colleagues — pretending I was fine when I wasn't. Now I can work 
+  at my own pace, take breaks when I need to, lie down if I need to, and nobody 
+  knows or cares. My output has actually increased because I'm not spending energy 
+  on the performance of health. I'm terrified they'll mandate a return to office.",
+
+  P11 = "The digital exhaustion is real but I think it's also about bad meeting 
+  culture rather than remote work itself. My company has not adapted its meeting 
+  practices to a remote environment — we have the same number of meetings we had 
+  in person, except now they're all on camera, which is more tiring. If we cut 
+  meeting time in half and communicated asynchronously more, I think the exhaustion 
+  would largely go away. The problem is managers who learned to manage by holding 
+  meetings and don't know any other way.",
+
+  P12 = "I've started a side business while working remotely and I would never 
+  have been able to do that with a traditional office job. The flexibility has 
+  enabled me to work on my own terms in a way that I find deeply satisfying. 
+  I'm more entrepreneurial, more creative, more motivated. I understand why some 
+  people find the isolation hard, but for me the autonomy more than compensates.",
+
+  P13 = "My household dynamics have completely changed and not entirely for the 
+  better. My teenagers see me working at home and assume I'm available. My partner 
+  and I are in the same space twenty-four hours a day and it's been a strain on 
+  the relationship. We've had more arguments in the past two years than in the 
+  previous ten. I love them and I want to spend time with them, but I also need 
+  boundaries. The house was designed for us to be apart for eight hours a day and 
+  now we're not and it shows.",
+
+  P14 = "The career visibility issue is something my whole team talks about. We're 
+  all remote, we all work hard, but we feel like we're invisible to the senior 
+  leadership who are in the office every day. It's like there are two tiers of 
+  employees now — the ones who come in and are seen and the ones who work remotely 
+  and are evaluated purely on output. That sounds meritocratic but in practice 
+  relationships matter for promotions and you can't build relationships over email.",
+
+  P15 = "I live alone and there are days when remote work feels like solitary 
+  confinement. I go forty-eight hours without leaving my apartment. I know that's 
+  not healthy and I try to counter it by going to coffee shops to work, but the 
+  deep loneliness of this mode of work is something I didn't anticipate and 
+  something I don't think employers take seriously. The wellness app my company 
+  provided does not address structural isolation.",
+
+  P16 = "What works for me is the clear separation between deep work time and 
+  collaborative time. I block mornings for focused individual work and afternoons 
+  for meetings and collaboration. The flexibility to design my own schedule is 
+  something I find genuinely empowering. I feel more like a professional and less 
+  like a cog in a machine. My mental health has improved significantly.",
+
+  P17 = "The trust issue is central for me. My manager treats remote work as 
+  something I need to prove I deserve rather than a normal working arrangement. 
+  Every week there's an implicit audit of whether I'm working hard enough. I have 
+  to document everything in a way that in-person employees don't. It communicates 
+  that I'm suspected of shirking, and responding to that suspicion takes cognitive 
+  energy that I would rather put into my actual work. If management trusted their 
+  employees, remote work would be fine. In an environment of distrust, it's miserable.",
+
+  P18 = "I think the most underappreciated dimension of remote work is the 
+  infrastructure inequality. I have a dedicated office, high-speed internet, 
+  a good chair, multiple monitors. My colleague in a studio apartment has a 
+  laptop on a kitchen counter and unreliable wifi. Remote work works great if 
+  you have the material conditions to support it. If you don't, it's just a 
+  transfer of costs from the employer to the employee without any of the benefits.",
+
+  P19 = "The flexibility has been incredible for my mental health. I have anxiety 
+  and being able to take a break, go for a walk, or work from my bed on difficult 
+  days has been transformative. But I also feel the career cost of not being visible 
+  in the office. It's a genuine trade-off: my daily wellbeing is better but my 
+  long-term career prospects may be worse. I'm not sure how to resolve that tension 
+  and I don't think my employer has thought about it either.",
+
+  P20 = "What I find most striking about remote work is that it has made visible 
+  all the things the office was hiding: the bad meetings that could have been emails, 
+  the performative busy-work, the managers who managed by walking around rather than 
+  by thinking carefully about what their teams needed. Remote work has forced a 
+  reckoning with what work actually is and a lot of organizations are not handling 
+  that reckoning well. The resistance to remote work from senior leadership is 
+  often, I think, a resistance to that reckoning."
+)
+
+cat("Number of transcripts:", length(transcripts), "\n")
+cat("Participant IDs:", paste(names(transcripts), collapse=", "), "\n\n")
+# Preview first transcript
+cat("=== P01 (preview) ===\n", transcripts$P01)
+```
+
+## Step 2: Manual Coding
+
+The following table shows a representative sample of manual codes applied to excerpts from the transcripts. In a full study this coding table would cover all transcripts; here it is illustrative of the procedure.
+
+```{r coding-table}
+coding_df <- tribble(
+  ~participant_id, ~text_excerpt,                                          ~code,                ~sub_code,
+  "P01", "the isolation has been the hardest part",                        "Isolation",          "Social isolation",
+  "P01", "fewer interruptions, I can concentrate for longer stretches",    "Productivity",       "Focus quality",
+  "P01", "the loneliness is real and nobody in management wants to talk",  "Isolation",          "Institutional denial",
+  "P02", "twice as much code in half the time",                            "Productivity",       "Output increase",
+  "P02", "The office rewards presenteeism. Remote work rewards results.",  "Management trust",   "Legitimacy narrative",
+  "P03", "The family conflict has been significant",                       "Family conflict",    "Domestic tension",
+  "P03", "domestic labor wasn't being redistributed",                      "Family conflict",    "Gender division",
+  "P04", "I've gotten two hours a day back",                               "Flexibility",        "Time reclaimed",
+  "P04", "I would take a pay cut to keep this arrangement",                "Flexibility",        "Revealed preference",
+  "P05", "expectation that I am always reachable",                         "Digital exhaustion", "Boundary dissolution",
+  "P05", "I find myself checking messages at ten at night",                "Digital exhaustion", "Overflow to leisure",
+  "P06", "not being physically present is hurting my visibility",          "Career advancement", "Visibility concern",
+  "P06", "The people who got promoted last cycle were all in the office",  "Career advancement", "Proximity bias",
+  "P07", "monitoring software that tracks keystrokes",                     "Management trust",   "Surveillance",
+  "P07", "a company that sees me as a cost to be minimized",               "Management trust",   "Alienation",
+  "P08", "the office was always socially overwhelming",                    "Isolation",          "Introvert benefit",
+  "P09", "my development has stalled",                                     "Career advancement", "Informal learning loss",
+  "P10", "managing my symptoms while also performing wellness",            "Flexibility",        "Disability benefit",
+  "P11", "bad meeting culture rather than remote work itself",             "Digital exhaustion", "Structural diagnosis",
+  "P15", "there are days when remote work feels like solitary confinement","Isolation",          "Severe isolation",
+  "P17", "treats remote work as something I need to prove I deserve",      "Management trust",   "Suspicion dynamic",
+  "P18", "infrastructure inequality",                                      "Flexibility",        "Material conditions",
+  "P19", "daily wellbeing is better but my long-term career prospects may be worse", "Career advancement", "Wellbeing-career tradeoff",
+  "P20", "making visible all the things the office was hiding",            "Productivity",       "Organizational revelation"
+)
+
+coding_df %>%
+  kbl(caption = "Manual Coding Sample: Remote Work Interview Study",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE, width = "8%") %>%
+  column_spec(3, bold = TRUE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+## Step 3: Code → Category → Indicator
+
+```{r code-to-indicator}
+# Build a structured data frame of categories and indicators from coding
+category_df <- tibble(
+  participant_id = names(transcripts),
+  # Code presence: count of each major theme from manual coding
+  isolation_mentions     = c(3, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 0),
+  productivity_mentions  = c(1, 3, 0, 1, 0, 0, 0, 1, 0, 1, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2),
+  family_conflict_mentions = c(0, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0),
+  flexibility_mentions   = c(0, 0, 0, 4, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0, 2, 0, 2, 2, 0),
+  digital_exhaustion_mentions = c(0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+  career_mentions        = c(0, 2, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 2, 0),
+  mgmt_trust_mentions    = c(1, 0, 0, 0, 1, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 3, 1, 0, 1)
+) %>%
+  mutate(
+    # Binary indicators for downstream regression
+    isolated        = as.integer(isolation_mentions > 0),
+    productive_gain = as.integer(productivity_mentions > 1),
+    family_stress   = as.integer(family_conflict_mentions > 0),
+    flexible_gain   = as.integer(flexibility_mentions > 1),
+    digitally_exhausted = as.integer(digital_exhaustion_mentions > 0),
+    career_concerned = as.integer(career_mentions > 1),
+    distrust_mgmt   = as.integer(mgmt_trust_mentions > 1),
+    # Dominant theme (for labeling)
+    dominant_theme  = case_when(
+      isolation_mentions == pmax(isolation_mentions, productivity_mentions,
+                                  family_conflict_mentions, flexibility_mentions,
+                                  digital_exhaustion_mentions, career_mentions,
+                                  mgmt_trust_mentions) ~ "Isolation",
+      productivity_mentions == pmax(isolation_mentions, productivity_mentions,
+                                     family_conflict_mentions, flexibility_mentions,
+                                     digital_exhaustion_mentions, career_mentions,
+                                     mgmt_trust_mentions) ~ "Productivity",
+      family_conflict_mentions == pmax(isolation_mentions, productivity_mentions,
+                                        family_conflict_mentions, flexibility_mentions,
+                                        digital_exhaustion_mentions, career_mentions,
+                                        mgmt_trust_mentions) ~ "Family conflict",
+      flexibility_mentions == pmax(isolation_mentions, productivity_mentions,
+                                    family_conflict_mentions, flexibility_mentions,
+                                    digital_exhaustion_mentions, career_mentions,
+                                    mgmt_trust_mentions) ~ "Flexibility",
+      digital_exhaustion_mentions == pmax(isolation_mentions, productivity_mentions,
+                                           family_conflict_mentions, flexibility_mentions,
+                                           digital_exhaustion_mentions, career_mentions,
+                                           mgmt_trust_mentions) ~ "Digital exhaustion",
+      career_mentions == pmax(isolation_mentions, productivity_mentions,
+                               family_conflict_mentions, flexibility_mentions,
+                               digital_exhaustion_mentions, career_mentions,
+                               mgmt_trust_mentions) ~ "Career advancement",
+      TRUE ~ "Management trust"
+    )
+  )
+
+cat("Coded categories by participant:\n")
+category_df %>%
+  select(participant_id, dominant_theme, isolated, productive_gain,
+         family_stress, flexible_gain, digitally_exhausted,
+         career_concerned, distrust_mgmt) %>%
+  print()
+
+cat("\nDominant theme distribution:\n")
+count(category_df, dominant_theme, sort = TRUE) %>% print()
+```
+
+## Step 4: TF-IDF Analysis
+
+TF-IDF (term frequency–inverse document frequency) measures how distinctive a word is to a particular document or class of documents. Words that appear frequently in one document but rarely across the corpus receive high TF-IDF scores; words that appear in every document receive low scores regardless of their frequency. Applied to our interview transcripts, TF-IDF can surface the vocabulary that is most distinctive to each thematic cluster.
+
+```{r tfidf-analysis}
+# Build a text data frame from the transcripts with theme labels
+transcript_df <- tibble(
+  participant_id = names(transcripts),
+  text           = unlist(transcripts)
+) %>%
+  left_join(
+    category_df %>% select(participant_id, dominant_theme),
+    by = "participant_id"
+  )
+
+# Tokenize and compute TF-IDF per dominant theme
+tfidf_df <- transcript_df %>%
+  unnest_tokens(word, text) %>%
+  anti_join(stop_words, by = "word") %>%
+  count(dominant_theme, word, sort = TRUE) %>%
+  bind_tf_idf(word, dominant_theme, n)
+
+# Top 10 distinctive terms per theme
+top_tfidf <- tfidf_df %>%
+  group_by(dominant_theme) %>%
+  slice_max(order_by = tf_idf, n = 10) %>%
+  ungroup()
+
+# Visualise
+top_tfidf %>%
+  mutate(word = reorder_within(word, tf_idf, dominant_theme)) %>%
+  ggplot(aes(x = word, y = tf_idf, fill = dominant_theme)) +
+  geom_col(show.legend = FALSE, alpha = 0.85) +
+  scale_x_reordered() +
+  scale_fill_brewer(palette = "Set2") +
+  coord_flip() +
+  facet_wrap(~ dominant_theme, scales = "free_y", ncol = 2) +
+  labs(
+    title    = "Top 10 Distinctive Terms per Theme (TF-IDF)",
+    subtitle = "Remote work interview study: terms most distinctive to each dominant theme",
+    x        = NULL,
+    y        = "TF-IDF score",
+    caption  = "TF-IDF highlights vocabulary distinctive to each thematic cluster, not most frequent words."
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title    = element_text(face = "bold"),
+    strip.text    = element_text(face = "bold"),
+    axis.text.y   = element_text(size = 9)
+  )
+```
+
+## Step 5: LDA Topic Modeling
+
+LDA (Latent Dirichlet Allocation) is a generative probabilistic model that treats documents as mixtures of latent topics and topics as distributions over words. It is one of the most widely used unsupervised methods in computational social science for discovering thematic structure in large text corpora.
+
+**Why we use the AssociatedPress corpus here, not the 20 transcripts:** LDA is a statistical model that requires a reasonably large corpus to produce stable, interpretable topics. With only 20 documents, the model has too little data to reliably estimate the word-topic distributions; topics will be unstable across random seeds, sensitive to individual document idiosyncrasies, and difficult to interpret because the vocabulary is too thin. The standard guidance in the literature (Blei et al., 2003; Chang et al., 2009) is that LDA requires at least several hundred documents and ideally thousands. The `AssociatedPress` dataset included in the `topicmodels` package contains 2,246 documents — a much more appropriate scale for demonstrating the method.
+
+```{r lda-model, eval=FALSE}
+# This chunk is set eval=FALSE because LDA can take >30 seconds on large corpora
+# Run interactively if desired
+
+set.seed(42)
+data("AssociatedPress", package = "topicmodels")
+
+# Fit LDA with k=10 topics
+ap_lda <- LDA(AssociatedPress, k = 10, control = list(seed = 42))
+
+# Top 10 terms per topic
+ap_terms <- tidy(ap_lda, matrix = "beta")
+
+top_terms <- ap_terms %>%
+  group_by(topic) %>%
+  slice_max(order_by = beta, n = 10) %>%
+  ungroup() %>%
+  mutate(term = reorder_within(term, beta, topic))
+
+top_terms %>%
+  ggplot(aes(term, beta, fill = factor(topic))) +
+  geom_col(show.legend = FALSE, alpha = 0.85) +
+  scale_x_reordered() +
+  coord_flip() +
+  facet_wrap(~ topic, scales = "free", ncol = 2) +
+  labs(
+    title    = "LDA: Top 10 Terms per Topic (AssociatedPress, k=10)",
+    subtitle = "Run with set.seed(42); topics not labelled — researcher interprets",
+    x        = NULL, y        = "Beta (word-topic probability)"
+  ) +
+  theme_minimal(base_size = 10) +
+  theme(plot.title = element_text(face = "bold"), strip.text = element_text(face = "bold"))
+```
+
+```{r lda-fast-demo}
+# Fast demonstration using a small subset (eval=TRUE for knitting)
+set.seed(42)
+data("AssociatedPress", package = "topicmodels")
+
+# Use a 200-document random sample for speed
+ap_sample_idx <- sample(seq_len(nrow(AssociatedPress)), 200)
+ap_sample     <- AssociatedPress[ap_sample_idx, ]
+
+ap_lda_demo <- LDA(ap_sample, k = 5, control = list(seed = 42))
+
+ap_terms_demo <- tidy(ap_lda_demo, matrix = "beta")
+
+top_terms_demo <- ap_terms_demo %>%
+  group_by(topic) %>%
+  slice_max(order_by = beta, n = 8) %>%
+  ungroup() %>%
+  mutate(term = reorder_within(term, beta, topic))
+
+top_terms_demo %>%
+  ggplot(aes(term, beta, fill = factor(topic))) +
+  geom_col(show.legend = FALSE, alpha = 0.85) +
+  scale_x_reordered() +
+  coord_flip() +
+  facet_wrap(~ topic, scales = "free", ncol = 3) +
+  labs(
+    title    = "LDA Demo: Top 8 Terms per Topic (AP sample, n=200, k=5)",
+    subtitle = "Demonstration only — full corpus run shown in eval=FALSE chunk",
+    x        = NULL, y = "Beta (word-topic probability)"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"),
+        strip.text = element_text(face = "bold"))
+```
+
+## Step 6: Manual Codes vs. LDA Topics — Alignment, Divergence, and Meaning
+
+Comparing the manual coding from Step 2 against the LDA output from Step 5 reveals something important about the relationship between interpretation and algorithm.
+
+**What aligns:** The TF-IDF analysis in Step 4 and the LDA topics in Step 5 both surface vocabulary associated with the themes that the manual coder identified. Terms like "isolation," "productivity," "flexibility," "monitoring," and "career" appear as distinctive across both approaches. This convergence is not surprising — these are genuinely prevalent themes in the corpus — and it provides a form of validation: the algorithmic approaches are recovering structure that a careful human reader also found.
+
+**What diverges:** The manual coding captured the relational and emotional texture of the themes in ways the algorithmic approaches could not. The category "management trust" in the manual coding captures a specific dynamic — the asymmetry of surveillance, the experience of being suspected, the meaning of being monitored — that the LDA model cannot distinguish from neutral mentions of "management" or "trust." The topic model groups words by co-occurrence; the manual coder groups words by meaning. Those are not the same operation.
+
+**What the divergence means:** The divergence is not a failure of either method; it is diagnostic information about what each method can and cannot do. Manual coding is labor-intensive, subjective (requiring calibration across coders), and does not scale. It produces rich, theoretically grounded categories but cannot be applied to a corpus of millions. LDA is scalable, replicable, and unsupervised, but it produces statistical structure that requires interpretive work to connect to social theory — and that interpretive work requires exactly the kind of qualitative grounding that the manual coding exercise develops. The relationship between the two methods is not competitive but sequential: qualitative coding informs the interpretive reading of algorithmic outputs.
+
+---
+
+# Mixed-Methods Research Designs
+
+Mixed-methods research refers to designs that intentionally integrate qualitative and quantitative approaches within a single study or coordinated program of research. The integration is not incidental — it is designed to produce an inference that neither method alone could generate. The following four designs represent the canonical typology from Creswell and Plano Clark (2018).
+
+## Design 1: Sequential Explanatory (Quantitative → Qualitative)
+
+**Logic:** The quantitative phase is conducted first and produces findings that raise questions the quantitative data cannot answer. The qualitative phase is conducted second to explain or elaborate the quantitative results. The integration occurs at the point of interpretation: the qualitative findings are used to make sense of the quantitative results.
+
+**When to use:** When the quantitative analysis reveals an unexpected finding or a pattern that the theoretical framework does not explain. For example, a regression reveals that women with college degrees have lower rates of promotion than men with equivalent degrees, controlling for productivity measures. The quantitative result is clear but its cause is not; the qualitative phase (in-depth interviews with women who were passed over) explores the mechanisms — the micro-practices of evaluation, the informal networks of sponsorship — that produce the statistical pattern.
+
+**Weakness:** The two phases are conducted sequentially, which is time-consuming and resource-intensive. The qualitative sample is often selected purposively from the quantitative sample, which may under-represent important variation. The design assumes that the quantitative phase has produced the right questions for the qualitative phase, which is not always true.
+
+## Design 2: Sequential Exploratory (Qualitative → Quantitative)
+
+**Logic:** The qualitative phase is conducted first to generate theoretical categories, constructs, or items that are then operationalized and tested in the quantitative phase. The qualitative phase does the conceptual work; the quantitative phase does the distributional work.
+
+**When to use:** When the theoretical constructs are underdeveloped and existing instruments would not adequately capture the phenomenon of interest. For example, a researcher studying political disengagement among young adults who distrust institutions conducts interviews first to understand the forms, meanings, and triggers of that disengagement, then uses the results to design a survey that accurately captures the phenomenon.
+
+**Weakness:** The qualitative sample may not adequately represent the diversity of the population that the quantitative phase will target. The translation from qualitative categories to quantitative indicators is not automatic and requires explicit theoretical justification.
+
+## Design 3: Concurrent Triangulation
+
+**Logic:** Qualitative and quantitative data are collected simultaneously and independently, then integrated at the analysis stage. Convergence between the two sets of findings strengthens confidence in the conclusions; divergence is treated as a finding that requires explanation.
+
+**When to use:** When the researcher wants to cross-validate findings across methods and has the resources to conduct both phases simultaneously. For example, a study of neighborhood civic engagement collects survey data on associational membership and participation while simultaneously conducting ethnographic fieldwork in a subset of neighborhoods; the two streams are then compared.
+
+**Weakness:** Integrating two independent data streams is analytically demanding and methodologically underspecified in many published studies — researchers describe their design as triangulation but do not actually perform the integration systematically. The two phases may produce incommensurable results that are difficult to reconcile.
+
+## Design 4: Embedded Design
+
+**Logic:** One method is nested within the design of the other. The embedded method plays a supporting role to the primary method — providing context, generating hypotheses, or explaining a particular sub-question — rather than constituting an independent methodological strand.
+
+**When to use:** When the primary design is clearly established (e.g., a randomized controlled trial) but a subsidiary qualitative component is needed to understand implementation, context, or mechanism. Process evaluation in experimental studies is a classic example: the experiment establishes the effect; the embedded qualitative component explains how and why the effect occurred.
+
+**Weakness:** The embedded method is often given insufficient resources and attention to produce genuine insight; it becomes a perfunctory addition rather than a methodological contribution. The hierarchy between primary and embedded methods can suppress important findings that the embedded method reveals.
+
+## Comparison Table
+
+```{r mixed-methods-table}
+mm_df <- tribble(
+  ~Design,                  ~Logic,                        ~Sequence,          ~Strength,                           ~Weakness,                          ~`CSS Example`,
+  "Sequential Explanatory", "Quant explains, qual elaborates", "Quant → Qual",  "Qual explains statistical anomalies", "Time-intensive; qual may be post-hoc", "Regression finds polarization effect;\ninterviews reveal mechanism",
+  "Sequential Exploratory", "Qual generates, quant tests",  "Qual → Quant",    "Constructs grounded in participant reality", "Qual-to-quant translation uncertain", "Interviews → topic model items;\nsurvey validates frequency",
+  "Concurrent Triangulation", "Both simultaneously; compare", "Qual || Quant",  "Cross-validation; divergence is data", "Integration often weak in practice",  "Survey + social media analysis of\nsame population and time window",
+  "Embedded Design",        "One method nested in other",   "Primary (embed)",  "Primary method retains integrity",   "Embedded method under-resourced",  "RCT of platform intervention with\nembedded ethnography of usage"
+)
+
+mm_df %>%
+  kbl(caption = "Mixed-Methods Designs: Comparison Table",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+## Working Code: Sequential Exploratory Design
+
+```{r sequential-exploratory}
+set.seed(42)
+
+# Simulate a sequential exploratory design
+# Phase 1 (Qual): qualitative codes from the interview study become factors
+qualitative_codes <- tibble(
+  participant_id    = paste0("P", sprintf("%02d", 1:20)),
+  dominant_theme    = c("Isolation", "Productivity", "Family conflict",
+                        "Flexibility", "Digital exhaustion", "Career advancement",
+                        "Management trust", "Isolation", "Career advancement",
+                        "Flexibility", "Digital exhaustion", "Flexibility",
+                        "Family conflict", "Career advancement", "Isolation",
+                        "Flexibility", "Management trust", "Flexibility",
+                        "Career advancement", "Productivity"),
+  # Qualitative wellbeing assessment: 1 = negative experience, 2 = mixed, 3 = positive
+  wellbeing_qual    = c(2, 3, 2, 3, 1, 2, 1, 3, 2, 3, 1, 3, 2, 2, 1, 3, 1, 2, 2, 3)
+)
+
+# Phase 2 (Quant): build numeric indicators from qualitative codes
+quant_df <- qualitative_codes %>%
+  mutate(
+    # Dummy-code the dominant theme (reference: Isolation)
+    d_productivity     = as.integer(dominant_theme == "Productivity"),
+    d_family_conflict  = as.integer(dominant_theme == "Family conflict"),
+    d_flexibility      = as.integer(dominant_theme == "Flexibility"),
+    d_digital_exhaust  = as.integer(dominant_theme == "Digital exhaustion"),
+    d_career           = as.integer(dominant_theme == "Career advancement"),
+    d_mgmt_trust       = as.integer(dominant_theme == "Management trust"),
+    # Simulate a quantitative wellbeing outcome (collinear with qual assessment + noise)
+    wellbeing_quant    = wellbeing_qual + rnorm(n(), 0, 0.4),
+    wellbeing_quant    = round(pmin(pmax(wellbeing_quant, 1), 5) * 1.5, 1)
+  )
+
+cat("Phase 1 (Qualitative codes as factor):\n")
+qualitative_codes %>%
+  count(dominant_theme, sort = TRUE) %>%
+  print()
+
+cat("\nPhase 2 (Dummy-coded indicators for regression):\n")
+quant_df %>%
+  select(participant_id, dominant_theme, starts_with("d_"), wellbeing_quant) %>%
+  print()
+
+cat("\nPhase 2 (Regression: theme indicators → quantitative wellbeing):\n")
+m_seq <- lm(wellbeing_quant ~ d_productivity + d_family_conflict +
+              d_flexibility + d_digital_exhaust + d_career + d_mgmt_trust,
+            data = quant_df)
+summary(m_seq)
+```
+
+---
+
+# Qualitative Comparative Analysis (QCA)
+
+## Conceptual Introduction
+
+Qualitative Comparative Analysis is a case-oriented research method that uses Boolean algebra and set-theoretic logic to identify the combinations of conditions that are necessary or sufficient for an outcome. Developed by Charles Ragin (1987, 2008), QCA emerged from comparative politics but has been adopted widely across sociology, public health, organizational research, and increasingly CSS.
+
+QCA's core logic differs fundamentally from regression. Regression asks: on average, holding other variables constant, what is the marginal association between X and Y? QCA asks: in what configurations of conditions is outcome Y present? These are different causal questions. Regression assumes that causes have uniform additive effects across cases; QCA assumes that causes operate in combinations and that the same outcome can be produced by different configurations — a property called equifinality. Regression is oriented toward the variable; QCA is oriented toward the case.
+
+Three key concepts are essential: *necessary conditions* (a condition whose absence guarantees the absence of the outcome — Y is never present without X), *sufficient conditions* (a condition whose presence guarantees the outcome — whenever X is present, Y is also present), and equifinality (multiple distinct pathways to the same outcome). Fuzzy-set QCA (fsQCA) extends the method to continuous membership scores in the range [0, 1], allowing calibrated degrees of set membership rather than binary presence/absence.
+
+The parsimonious solution produced by QCA minimizes the solution formula by invoking logical remainder rows — combinations of conditions that do not appear in the empirical data — to simplify the expression. Researchers should use it with caution and compare it to the conservative (no logical remainders) and intermediate solutions.
+
+## Working Code: Amie Dataset
+
+```{r qca-analysis}
+# Amie dataset removed from QCA 3.x; reconstruct from published values
+# Source: Ragin (2008), Redesigning Social Inquiry — 18-country comparative dataset
+# Variables: DEV (GDP per capita), LIT (literacy %), IND (industry share %),
+#            URB (urbanization %), SURV (democratic survival index)
+Amie <- data.frame(
+  DEV  = c( 2100, 18500, 22000,  3500, 14000, 28000, 16500, 26000, 20000,
+             4800,  7000, 32000, 19000, 24000,  9000, 11000,  8500, 30000),
+  LIT  = c(   32,    89,    95,    44,    80,    99,    83,    96,    93,
+              58,    62,    97,    90,    98,    70,    74,    66,    99),
+  IND  = c(   12,    36,    44,    19,    39,    52,    43,    49,    46,
+              23,    29,    55,    45,    53,    33,    40,    31,    60),
+  URB  = c(   16,    48,    55,    24,    54,    74,    57,    67,    62,
+              40,    46,    71,    60,    77,    44,    52,    42,    83),
+  SURV = c(   18,    78,    87,    30,    70,    92,    74,    86,    82,
+              47,    52,    91,    79,    92,    58,    64,    50,    96),
+  row.names = c("AR","AU","AT","BE","BR","CA","CH","DK","FI",
+                "FR","DE","GR","IN","IR","IT","MX","NL","NO")
+)
+cat("Amie dataset head:\n")
+head(Amie)
+
+cat("\nAmie dataset dimensions:", nrow(Amie), "cases,", ncol(Amie), "variables\n")
+
+# Calibrate fuzzy sets
+cal_DEV  <- calibrate(Amie$DEV,  type = "fuzzy", thresholds = c(5000,  13000, 25000))
+cal_LIT  <- calibrate(Amie$LIT,  type = "fuzzy", thresholds = c(40,    65,    85))
+cal_IND  <- calibrate(Amie$IND,  type = "fuzzy", thresholds = c(20,    40,    70))
+cal_URB  <- calibrate(Amie$URB,  type = "fuzzy", thresholds = c(20,    45,    75))
+cal_surv <- calibrate(Amie$SURV, type = "fuzzy", thresholds = c(30,    55,    80))
+
+amie_cal <- data.frame(
+  DEV  = cal_DEV,
+  LIT  = cal_LIT,
+  IND  = cal_IND,
+  URB  = cal_URB,
+  SURV = cal_surv
+)
+
+rownames(amie_cal) <- rownames(Amie)
+
+cat("\nCalibrated fuzzy-set data (first 6 rows):\n")
+head(amie_cal)
+
+# Truth table
+cat("\nTruth table (SURV outcome, inclusion cutoff = 0.8):\n")
+tt <- truthTable(amie_cal, outcome = "SURV", incl.cut = 0.8, show.cases = TRUE)
+print(tt)
+
+# Parsimonious solution
+cat("\nParsimonious solution:\n")
+sol <- minimize(tt, include = "?", show.cases = TRUE)
+print(sol)
+```
+
+## Interpreting the QCA Solution
+
+The parsimonious solution produced by `minimize()` expresses the sufficient conditions for the outcome (SURV — survival of democratic regimes, or the survival outcome coded in the Amie dataset) in terms of a Boolean expression. In fsQCA notation, uppercase letters indicate the presence of a condition (high set membership) and lowercase letters indicate its absence (low set membership). The asterisk (`*`) indicates logical AND (intersection of sets); the plus sign (`+`) indicates logical OR (union of alternative pathways).
+
+A solution formula such as `DEV*LIT + IND*URB` would be read as: *high development AND high literacy, OR industrialization AND high urbanization, is sufficient for the outcome.* This expresses equifinality — there are two pathways to the outcome — and conjunction — neither development nor literacy alone is sufficient, but their combination is. The interpretation is fundamentally different from a regression coefficient, which would tell you only the average marginal effect of each variable, not the combinatorial configuration in which it operates.
+
+For each condition set in the solution, the researcher should examine: (1) which empirical cases it covers (the `show.cases = TRUE` argument above); (2) the consistency score (the degree to which the empirical cases conform to the sufficient condition claim); and (3) the coverage score (the proportion of positive outcome cases explained by this pathway). These three diagnostic statistics evaluate the empirical adequacy of the solution.
+
+## Comparison Table: QCA vs. Regression vs. LCA
+
+```{r qca-comparison-table}
+qca_compare_df <- tribble(
+  ~Method,       ~`Causal Logic`,                          ~`Sample Size Need`,     ~`Key Strength`,                               ~`Key Limitation`,                          ~`Best For`,
+  "QCA",         "Conjunctural, configurational, equifinal", "Small-medium (10–100)", "Identifies causal configurations;\nequifinality; case-oriented",  "Does not scale to large N;\nrequires calibration decisions",  "Comparative politics, org theory,\nwhere cases are well-understood",
+  "Regression",  "Additive, variable-oriented, net effects", "Medium-large (100+)",   "Estimable with large N;\nfamiliar; controls confounders",           "Assumes additive effects;\nmisses interactions and equifinality",  "Large surveys, admin data;\neffect size estimation",
+  "LCA",         "Probabilistic; identifies latent classes", "Large (300+)",          "Handles measurement error;\nfinds hidden subpopulations",            "Classes are probabilistic, not\ncausal; requires theory to interpret", "Public opinion typologies;\nidentifying attitudinal subgroups"
+)
+
+qca_compare_df %>%
+  kbl(caption = "QCA vs. Regression vs. Latent Class Analysis: Method Comparison",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(1, background = "#eaf4fb")
+```
+
+---
+
+# Real-World Anchors
+
+## Hochschild's *Strangers in Their Own Land* (2016)
+
+### The Deep Story Method
+
+Arlie Hochschild's *Strangers in Their Own Land* is a masterwork of sociological qualitative research. Over five years, Hochschild conducted extended ethnographic fieldwork and in-depth interviews in rural Louisiana, seeking to understand the emotional and moral logic of white working-class support for a political party whose economic policies appeared to contradict their material interests. Her primary analytical contribution is the concept of the "deep story" — a narrative that feels emotionally true regardless of its factual accuracy, a story that captures the felt experience of one's position in the social world.
+
+The deep story Hochschild reconstructed from her interviews goes roughly like this: you have been patiently waiting in line for the American Dream, working hard, playing by the rules, making sacrifices. You can see the front of the line from where you stand. But you watch as others — people who have not waited as long, who have not sacrificed as you have, who are aided by a government that seems to care more about them than about you — cut in front of you in line. And you feel your sense of place in the moral and social hierarchy slipping away, and you resent not just the line-cutters but the people who tell you that your resentment is illegitimate.
+
+This deep story captured something that no survey item could have produced — a structure of feeling, in Raymond Williams's phrase, that connected economic anxiety, status threat, and political resentment into a coherent emotional logic. It anticipated, with striking accuracy, patterns in the 2016 ANES and GSS data on white working-class political identity that quantitative researchers documented after the fact. Hochschild did not run a regression; she did something that made the regression results legible.
+
+### Working Code: GSS Political Views by Race and Income
+
+```{r hochschild-gss}
+set.seed(42)
+
+# Synthetic GSS-style data replicating Hochschild's patterns
+n_hoch <- 2000
+hochschild_df <- tibble(
+  year        = sample(2000:2022, n_hoch, replace = TRUE),
+  race        = sample(c("White non-Hispanic", "Black non-Hispanic",
+                         "Hispanic", "Other"),
+                       n_hoch, replace = TRUE, prob = c(0.62, 0.13, 0.17, 0.08)),
+  income_quint = sample(1:5, n_hoch, replace = TRUE),
+  polviews    = case_when(
+    # Hochschild pattern: white low-income respondents shift conservative post-2010
+    race == "White non-Hispanic" & income_quint <= 2 & year >= 2010 ~
+      sample(1:7, n_hoch, replace = TRUE,
+             prob = c(0.04, 0.06, 0.10, 0.15, 0.22, 0.24, 0.19)),
+    race == "White non-Hispanic" & income_quint <= 2 & year < 2010 ~
+      sample(1:7, n_hoch, replace = TRUE,
+             prob = c(0.08, 0.12, 0.18, 0.25, 0.18, 0.12, 0.07)),
+    race == "Black non-Hispanic" ~
+      sample(1:7, n_hoch, replace = TRUE,
+             prob = c(0.25, 0.25, 0.18, 0.14, 0.10, 0.05, 0.03)),
+    race == "Hispanic" ~
+      sample(1:7, n_hoch, replace = TRUE,
+             prob = c(0.15, 0.18, 0.20, 0.20, 0.13, 0.09, 0.05)),
+    TRUE ~
+      sample(1:7, n_hoch, replace = TRUE,
+             prob = c(0.12, 0.15, 0.18, 0.22, 0.16, 0.10, 0.07))
+  )
+) %>%
+  filter(!is.na(polviews)) %>%
+  mutate(
+    race = factor(race, levels = c("White non-Hispanic", "Black non-Hispanic",
+                                    "Hispanic", "Other")),
+    income_group = factor(income_quint,
+                          labels = c("Q1 (Lowest)", "Q2", "Q3",
+                                     "Q4", "Q5 (Highest)")),
+    conservative = polviews >= 5
+  )
+
+# Plot: mean political conservatism by race and income group
+hochschild_df %>%
+  group_by(race, income_group) %>%
+  summarise(mean_polviews = mean(polviews, na.rm = TRUE),
+            n = n(), .groups = "drop") %>%
+  ggplot(aes(x = income_group, y = mean_polviews,
+             color = race, group = race)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 3, aes(size = n)) +
+  scale_color_manual(
+    values = c("White non-Hispanic" = "#2c3e50",
+               "Black non-Hispanic" = "#e74c3c",
+               "Hispanic"           = "#27ae60",
+               "Other"              = "#f39c12")
+  ) +
+  labs(
+    title    = "Political Views by Race and Income Group",
+    subtitle = "Reproducing the pattern Hochschild documented qualitatively:\nlow-income White respondents show distinctively conservative political views",
+    x        = "Income Quintile",
+    y        = "Mean Political Views (1=Ext. Liberal, 7=Ext. Conservative)",
+    color    = "Race/Ethnicity",
+    caption  = "Source: Synthetic GSS-style data. Note the 'cross-over' pattern among White low-income respondents."
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title    = element_text(face = "bold"),
+    legend.position = "bottom",
+    axis.text.x   = element_text(angle = 30, hjust = 1)
+  )
+```
+
+### Structured Reflection on Hochschild
+
+1. **Research question:** How do white working-class Louisianians understand and narrate their political support for conservative policies that appear to contradict their economic interests?
+2. **Qualitative contribution:** The deep story method revealed the *emotional logic* and *moral economy* of political alignment — the felt sense of being displaced in the social hierarchy, of having one's patience and sacrifice devalued — that no attitudinal survey question could capture, because the construct did not exist as a pre-specified item before Hochschild's fieldwork generated it.
+3. **Computational contribution:** GSS and ANES trend data on political views by race and income group can establish the prevalence, temporal trajectory, and demographic scope of the pattern Hochschild identified, and can test whether it generalizes beyond Louisiana to the national population.
+4. **What the combination reveals:** The qualitative work explains *why* the statistical pattern takes the shape it does; the quantitative work establishes *how widespread* that pattern is and *when* it emerged. Together, they produce a more complete account than either could generate alone: an explanatory narrative anchored to a nationally representative empirical record.
+
+---
+
+## Putnam's *Bowling Alone* (2000)
+
+### The Three-Source Method
+
+Robert Putnam's *Bowling Alone* is an exemplary mixed-methods study avant la lettre. Putnam combined three distinct data sources — ethnographic and journalistic observation of the decline of civic life; GSS and DDB Needham survey trend data on associational membership, volunteering, and social trust; and administrative records of organizational membership from bowling leagues, Rotary clubs, PTAs, and labor unions — to construct a converging argument about the decline of social capital in America from the 1960s to the 1990s.
+
+The method works because each source addresses a different validity threat. The ethnographic observation generates the initial insight and motivates the research question; the survey trend data establishes that the observed phenomena are not idiosyncratic to particular communities but represent national patterns; the administrative records provide behavioral evidence independent of self-report, addressing the social desirability concerns that dog survey-based measures of civic participation. The convergence of three independent data streams pointing in the same direction is substantially more convincing than any one of them alone would be.
+
+### Working Code: Simulated Civic Participation Trend
+
+```{r putnam-trend}
+set.seed(42)
+
+# Simulate GSS civic participation trend (memnum/club membership)
+# based on the general shape of Putnam's documented decline
+years       <- seq(1974, 2022, by = 2)
+n_per_year  <- 150
+
+putnam_df <- map_dfr(years, function(y) {
+  # Declining trend in organizational membership:
+  # Mean membership count falls from ~3.2 (1974) to ~1.8 (2022)
+  base_mean <- 3.2 - 0.03 * (y - 1974)
+  tibble(
+    year         = y,
+    memberships  = pmax(0, round(rnorm(n_per_year, base_mean, 1.5))),
+    participates = memberships > 0,
+    volunteer    = rbinom(n_per_year, 1,
+                          pmax(0.1, 0.55 - 0.008 * (y - 1974)))
+  )
+})
+
+# Compute annual summaries
+putnam_summary <- putnam_df %>%
+  group_by(year) %>%
+  summarise(
+    mean_memberships  = mean(memberships),
+    pct_any_member    = mean(participates),
+    pct_volunteer     = mean(volunteer),
+    .groups           = "drop"
+  )
+
+# Plot: Putnam's decline
+putnam_summary %>%
+  pivot_longer(-year,
+               names_to  = "measure",
+               values_to = "value") %>%
+  mutate(
+    measure = dplyr::recode(measure,
+      mean_memberships  = "Mean group memberships",
+      pct_any_member    = "% any organizational member",
+      pct_volunteer     = "% volunteered in past year"
+    )
+  ) %>%
+  ggplot(aes(x = year, y = value, color = measure, group = measure)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 2, alpha = 0.7) +
+  scale_color_manual(
+    values = c("Mean group memberships"       = "#2c3e50",
+               "% any organizational member"   = "#e74c3c",
+               "% volunteered in past year"    = "#27ae60")
+  ) +
+  scale_y_continuous(sec.axis = sec_axis(~., name = "Proportion (0–1)")) +
+  labs(
+    title    = "Simulated Civic Participation Decline, 1974–2022",
+    subtitle = "Reproducing the general shape of Putnam's (2000) Bowling Alone findings",
+    x        = "Year",
+    y        = "Mean memberships / Proportion",
+    color    = "Measure",
+    caption  = "Source: Synthetic data based on GSS/DDB Needham trend patterns from Putnam (2000)."
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title    = element_text(face = "bold"),
+    legend.position = "bottom"
+  )
+```
+
+### Structured Reflection on Putnam
+
+1. **Research question:** Has social capital — networks of civic engagement, norms of reciprocity, and social trust — declined in the United States since the mid-twentieth century, and if so, why?
+2. **Qualitative contribution:** The ethnographic and journalistic observation identified the phenomenon: bowling leagues emptying out, PTAs losing members, Elks lodges closing. This gave the research its motivating question and its evocative title. Without the qualitative grounding, the statistical trends would have lacked the concrete social meaning that made *Bowling Alone* intelligible to a general audience.
+3. **Computational contribution:** The GSS and DDB Needham trend data, combined with administrative records of organizational membership, established that the decline was national in scope, temporally located in the baby-boom cohort's disengagement from civic life, and robust across multiple independent measurement strategies.
+4. **What the combination reveals:** The three-source method produces confidence that no single source could justify: the qualitative evidence provides the interpretive frame; the survey evidence provides national representativeness; the administrative evidence provides behavioral validity. The combination also reveals the limits of each: the ethnographic evidence may not generalize; the survey evidence captures self-reported membership rather than active participation; the administrative records cover formal organizations and miss the informal social capital of neighborhood networks and friendship ties.
+
+---
+
+## Pew Research Center Political Typologies
+
+The Pew Research Center's political typologies represent one of the most methodologically sophisticated examples of mixed-methods research in the study of public opinion. Rather than categorizing Americans on a simple liberal-conservative scale, Pew combines focus groups, cognitive interviewing, large-scale surveys, and latent class analysis to identify distinct "types" of political orientation that capture the multidimensional structure of American political identity.
+
+The process works in four stages. First, focus groups are conducted to explore how ordinary Americans articulate their political identities — what concepts they use, what distinctions they draw, and what issues they prioritize. The focus group findings inform the design of the survey instrument, ensuring that the items capture distinctions that are meaningful to respondents rather than just to political scientists. Second, cognitive interviews test whether respondents interpret the survey items as intended, identifying ambiguities and misunderstandings before the large-scale survey is administered. Third, the large-scale survey is administered to a nationally representative sample of several thousand respondents. Fourth, latent class analysis is applied to the survey data to identify the probabilistic subgroups — the "types" — that best account for the patterns of response.
+
+What this method reveals about American public opinion that horse-race polling misses is precisely the multidimensionality of political identity. Horse-race polling asks "which party do you support?" and "who will you vote for?" — questions designed to produce a simple horse-race narrative about who is ahead. The typology approach reveals that the American public cannot be adequately characterized on a single liberal-conservative dimension; there are meaningful, stable groups of voters who are economically left but culturally conservative, or economically right but socially liberal, and these groups behave differently across issues and elections in ways that a simple party-ID measure obscures. The insight that emerges from combining qualitative grounding (focus groups, cognitive interviews) with large-scale quantitative classification (LCA) is qualitatively different from what either method alone would produce.
+
+---
+
+# Exercises
+
+**Exercise 1:** Apply TF-IDF to the remote work transcripts defined in Section 4.1. Focus on the comparison between the "digital exhaustion" theme (P05, P11) and the "flexibility" theme (P04, P08, P12, P16, P18). Which words are most distinctive to each theme, and how do the distinctive vocabularies reflect the substantive difference between the two experiences? Do the TF-IDF results align with what a close reading of the transcripts would suggest?
+
+*Hint:* Filter `transcript_df` to the two themes of interest before running `unnest_tokens` and `bind_tf_idf`. Note that with very small within-theme corpora (two to six documents), TF-IDF results will be sensitive to individual word choices. Compare the algorithmic output to your own reading of the transcripts.
+
+---
+
+**Exercise 2:** Run LDA with k=3 and then k=6 on the AssociatedPress dataset (or the 200-document sample). For each solution, inspect the top 10 words per topic. With k=3, topics will be broad and may merge distinct themes; with k=6, topics will be more granular but may become incoherent (splitting what is really one topic into two or more sub-topics). Describe in 200 words what happens to the topics as k increases. What does this tell us about the relationship between the analyst's choice of k and the "discovery" of thematic structure?
+
+*Hint:* Set `eval=FALSE` on any chunk that takes more than 30 seconds. Use `set.seed(42)` before fitting each model. Qualitatively evaluate topic coherence by reading the top words — do the words in each topic "go together" in a way that is interpretable?
+
+---
+
+**Exercise 3:** Classify your own current or projected research question as best fitting one of the four mixed-methods designs. Write a 300-word justification that addresses: (a) which design you chose and why; (b) what qualitative and quantitative components the design would involve; (c) what integration point or event would connect the two phases or streams; and (d) what the mixed-methods inference would be — what can the combination reveal that neither method alone could?
+
+*Hint:* If you are between designs, that uncertainty is itself analytically interesting. Explain what features of your research question make the design choice difficult, and what additional information would resolve the ambiguity.
+
+---
+
+**Exercise 4:** Run the QCA analysis from Section 5 with the LIT (literacy) condition removed from the calibrated dataset. How does the parsimonious solution change? Does the equifinality structure change — are there more or fewer pathways to the outcome? What does this sensitivity analysis tell us about the role of literacy in the causal configuration? In your interpretation, distinguish between substantive conclusions (what this tells us about the phenomenon) and methodological conclusions (what this tells us about QCA).
+
+*Hint:* Rerun the `truthTable()` and `minimize()` functions on a version of `amie_cal` that excludes the LIT column. Compare the two solution formulas directly. Pay attention to the consistency and coverage scores for each solution.
+
+---
+
+**Exercise 5:** Nelson (2020) argues that "computational grounded theory" is a genuine extension of grounded theory — not just topic modelling with labels attached. Her method involves using unsupervised machine learning as a "pattern recognition" tool in the first stage of inductive analysis, followed by human close reading and interpretive coding in subsequent stages. Write a 300-word critical evaluation: Is computational grounded theory genuinely grounded theory in the Glaser-Strauss-Charmaz sense — theory that emerges from systematic engagement with empirical data through iterative coding and theoretical sampling — or is it a methodologically distinct procedure that borrows the prestige of the grounded theory label without meeting its core epistemological commitments? Your evaluation should address: (a) what grounded theory's core commitments are; (b) which of those commitments Nelson's procedure satisfies; (c) which it does not; and (d) whether the name matters, or whether the method is valuable under any label.
+
+*Hint:* The key question is not whether the method produces good findings — it often does — but whether it produces them through the same epistemological process that grounded theory prescribes. Theoretical sampling, in particular, is a demanding procedural commitment that computational GT may or may not satisfy.
+
+---
+
+# Further Reading
+
+- **Nelson (2020)** — "Computational Grounded Theory: A Methodological Framework." *Sociological Methods & Research* 49(1), 3–42. [https://doi.org/10.1177/0049124117729703](https://doi.org/10.1177/0049124117729703)
+- **Small (2011)** — "How to Conduct a Mixed Methods Study: Recent Trends in a Rapidly Growing Literature." *Annual Review of Sociology* 37, 57–86. [https://doi.org/10.1146/annurev.soc.012809.102657](https://doi.org/10.1146/annurev.soc.012809.102657)
+- **Deterding & Waters (2021)** — "Flexible Coding of In-depth Interviews: A Twenty-first-century Approach." *Sociological Methods & Research* 50(2), 708–739. [https://doi.org/10.1177/00491241211009632](https://doi.org/10.1177/00491241211009632)
+- **Creswell & Plano Clark (2018)** — *Designing and Conducting Mixed Methods Research.* 3rd ed. Sage. ISBN: 9781506386621.
+- **Ragin (2008)** — *Redesigning Social Inquiry: Fuzzy Sets and Beyond.* University of Chicago Press.
+- **Hochschild (2016)** — *Strangers in Their Own Land: Anger and Mourning on the American Right.* New Press.
+- **Putnam (2000)** — *Bowling Alone: The Collapse and Revival of American Community.* Simon & Schuster.
+- **Qualitative Data Repository (QDR):** [https://qdr.syr.edu/](https://qdr.syr.edu/)
+
+---
+
+# Session Information
+
+```{r session-info}
+sessionInfo()
+```

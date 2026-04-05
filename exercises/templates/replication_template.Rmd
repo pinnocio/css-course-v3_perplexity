@@ -1,0 +1,335 @@
+---
+title: "Replication Assignment"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(here)
+library(knitr)
+library(kableExtra)
+
+knitr::opts_chunk$set(
+  echo    = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width  = 8,
+  fig.height = 5
+)
+
+# Uncomment and complete once your project is set up:
+# source(here::here("scripts", "course_utilities.R"))
+```
+
+---
+
+> **Instructions:** Complete all sections of this template. Sections marked
+> **[FILL IN]** require your written responses. Code chunks marked with
+> comments require your code. Target length: 3,500–5,000 words plus code.
+> Remove these instruction blocks before submitting.
+
+---
+
+# Paper Citation
+
+**[FILL IN — APA format, including DOI]**
+
+> Author(s), Year. Title. *Journal*, Volume(Issue), pages–pages.  
+> https://doi.org/XXXXX
+
+**Why I chose this paper:**
+
+[2–3 sentences explaining why this paper is an appropriate choice for replication in this course. What method does it use? Why is it methodologically interesting?]
+
+---
+
+# Research Question
+
+**Paper's stated research question:**
+
+[FILL IN — Reproduce the paper's research question as stated, with page number.]
+
+**Core finding you are replicating:**
+
+[FILL IN — One specific, falsifiable sentence. For example: "The paper reports that respondents in the high-trust LCA class are 2.3× more likely to report vaccine acceptance than low-trust respondents (OR = 2.3, 95% CI [1.8, 2.9], p < .001)."]
+
+**Why this finding is appropriate for replication:**
+
+[1–2 sentences explaining why this specific finding is replicable: the analysis is clearly described, the data are accessible, and the result is a specific numerical claim.]
+
+---
+
+# Data and Access
+
+**Dataset name and version:**
+
+[FILL IN — e.g., "American National Election Studies 2020 Time Series Study, Version 2."]
+
+**Access information:**
+
+[FILL IN — URL, registration requirements, license terms.]
+
+```{r data-download, eval=FALSE}
+# Document how you accessed the data.
+# If data were downloaded manually, describe the steps.
+# If accessible via an R package, show the code.
+
+# Example:
+# library(anesr)        # or equivalent
+# anes_2020 <- anes_2020_timeseries_20220210  # or read_csv(here::here(...))
+
+# YOUR DATA ACCESS CODE HERE:
+
+```
+
+**Key variables:**
+
+[FILL IN — List the variables from the paper's analysis that you will need, with their names in the dataset and their operationalization.]
+
+```{r data-load}
+# Load your data and display its structure.
+# Replace the path below with your actual data file.
+
+# df <- read_csv(here::here("data", "raw", "your_data_file.csv"))
+
+# For now, display a placeholder:
+cat("Data loading code goes here. Run with your data.\n")
+```
+
+**Sample restrictions:**
+
+[FILL IN — Describe any filtering the paper applied (age range, country, year, listwise deletion, etc.). Reproduce those restrictions here.]
+
+```{r sample-restriction}
+# Apply the same sample restrictions as the paper.
+# Document each decision with a comment.
+
+# Example:
+# df_analysis <- df %>%
+#   filter(
+#     age >= 18,            # paper: "adult respondents only" (p. X)
+#     !is.na(outcome_var),  # paper: "listwise deletion" (p. X)
+#     year == 2020          # paper: "2020 data only" (p. X)
+#   )
+
+# YOUR RESTRICTION CODE HERE:
+
+```
+
+---
+
+# Core Finding to Replicate
+
+**The paper's analysis (in your words):**
+
+[FILL IN — 100–150 words. Describe the statistical method the paper used, the model specification, the estimator, the software, and how the result is reported. Be specific enough that someone could replicate it without reading the original paper.]
+
+**The paper's reported result:**
+
+```{r paper-result-table}
+# Create a table showing the paper's key reported statistics.
+# This is the target you are trying to match.
+
+paper_result <- tibble(
+  Statistic = c(
+    "[statistic name — e.g., 'Odds Ratio (Class 2 vs. Class 1)']",
+    "[statistic name — e.g., '95% CI Lower']",
+    "[statistic name — e.g., '95% CI Upper']",
+    "[statistic name — e.g., 'p-value']",
+    "[statistic name — e.g., 'N']"
+  ),
+  `Paper Value` = c("[value]", "[value]", "[value]", "[value]", "[value]")
+)
+
+kbl(paper_result,
+    caption = "Target Statistics from Original Paper [CITATION]") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"),
+                full_width = FALSE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+---
+
+# Your Replication Code
+
+```{r replication-prep}
+# Step 1: Construct variables
+# Reproduce the paper's variable construction decisions exactly.
+# Include reverse-scoring, recoding, and any derived variables.
+
+# Example:
+# df_analysis <- df_analysis %>%
+#   mutate(
+#     trust_high = as.integer(trust_govt > 4),          # dichotomize at midpoint
+#     education_c = education - mean(education, na.rm = TRUE)  # center
+#   )
+
+# YOUR VARIABLE CONSTRUCTION CODE HERE:
+
+```
+
+```{r replication-model}
+# Step 2: Run the replication model
+# Use the same estimator, model specification, and sample as the paper.
+# set.seed() if ANY stochastic operation is involved.
+
+set.seed(42)
+
+# YOUR MODEL CODE HERE:
+# Examples by method:
+#
+# CFA/SEM (lavaan):
+#   fit <- cfa(model_syntax, data = df_analysis, estimator = "MLR")
+#   summary(fit, fit.measures = TRUE, standardized = TRUE)
+#
+# LCA (poLCA):
+#   lca_k <- poLCA(cbind(v1, v2, v3) ~ 1, data = df_analysis,
+#                  nclass = K, nrep = 10, verbose = FALSE)
+#
+# Regression:
+#   m1 <- lm(outcome ~ predictor + covariate1 + covariate2, data = df_analysis)
+#   summary(m1)
+
+```
+
+```{r replication-output}
+# Step 3: Extract and display the key statistics
+# These are the values you will compare to the paper's reported values.
+
+# YOUR OUTPUT EXTRACTION CODE HERE:
+# Example:
+# replication_result <- tibble(
+#   Statistic = c("Coefficient", "SE", "95% CI Lower", "95% CI Upper", "p-value"),
+#   `Your Value` = c(
+#     round(coef(m1)["predictor"], 3),
+#     round(coef(summary(m1))["predictor", "Std. Error"], 3),
+#     ...
+#   )
+# )
+
+```
+
+---
+
+# Results Comparison
+
+**Did your replication succeed?**
+
+[FILL IN — Yes/No/Partial. If partial, describe which statistics matched and which did not.]
+
+```{r comparison-table}
+# Create a side-by-side comparison table.
+# Column 1: Statistic
+# Column 2: Paper's Value
+# Column 3: Your Replication Value
+# Column 4: Match? (Yes / No / Close)
+
+comparison <- tibble(
+  Statistic         = c("[Statistic 1]", "[Statistic 2]", "[Statistic 3]", "[N]"),
+  `Paper Value`     = c("[value]", "[value]", "[value]", "[value]"),
+  `Replication`     = c("[value]", "[value]", "[value]", "[value]"),
+  `Match?`          = c("[Yes/No/Close]", "[Yes/No/Close]", "[Yes/No/Close]", "[Yes/No/Close]")
+)
+
+kbl(comparison,
+    caption = "Replication Results: Paper vs. Your Analysis") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"),
+                full_width = FALSE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+**Explanation of discrepancies (if any):**
+
+[FILL IN — If your results do not match exactly, investigate why. Common reasons: different software version, different sample restriction, ambiguous operationalization in the paper, data versioning. Explain each discrepancy you found. This is methodologically valuable — it shows what the paper did not specify clearly.]
+
+---
+
+# One Extension Analysis
+
+**Description of extension:**
+
+[FILL IN — 150–200 words. What does your extension add? It should be: (a) substantively motivated — it answers a question the original paper leaves open; (b) methodologically connected — it uses the same data and variables, extended or recombined; and (c) clear about what it reveals. Do NOT simply add more control variables to the same model. Examples of good extensions: run the analysis on a sub-group the paper ignores; apply a second method (LCA where the paper used regression); add a spatial or temporal dimension; test an interaction the paper speculates about but does not estimate.]
+
+```{r extension-setup}
+# Prepare any additional variables needed for the extension.
+
+set.seed(42)
+
+# YOUR EXTENSION SETUP CODE HERE:
+
+```
+
+```{r extension-analysis}
+# Run the extension analysis.
+
+set.seed(42)
+
+# YOUR EXTENSION MODEL CODE HERE:
+
+```
+
+```{r extension-visualization}
+# Visualize the extension result.
+
+# YOUR PLOT CODE HERE:
+
+```
+
+**What the extension reveals:**
+
+[FILL IN — 100–150 words. What new finding does the extension produce? How does it change or deepen the interpretation of the original paper's result?]
+
+---
+
+# Methods Critique
+
+**[FILL IN — 300 words. Structure your critique using the Module 9 epistemological framework:]**
+
+**What the paper's method claims about reality:**
+
+[What epistemological claim is the method making? E.g., "By using OLS, the paper claims that the effect of X on Y is linear, additive, and constant across all values of the covariates."]
+
+**When that claim is and is not defensible:**
+
+[Under what conditions is the method appropriate here? Are those conditions met? What assumptions were not tested?]
+
+**What a scholar from another discipline would say:**
+
+[A sociologist reading an economics paper would notice the absence of social structure. A geographer reading a survey paper would notice the absence of space. What is the disciplinary blind spot here?]
+
+**What second method would most productively complement this paper:**
+
+[Specify the method, explain why it would complement the existing analysis, and describe what it would reveal that the current approach cannot.]
+
+---
+
+# What This Replication Taught Me
+
+**[FILL IN — 200 words]**
+
+What did you learn about the paper's method by running it yourself? Reflect on:
+
+- What was harder than expected? Why?
+- What did the paper not specify clearly that made replication difficult?
+- What would you do differently in your own methods section to make replication easier for others?
+- Did running the code change your interpretation of the paper's main claim? How?
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

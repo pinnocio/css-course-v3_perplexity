@@ -1,0 +1,757 @@
+---
+title: "Module 1: Epistemology, Disciplines & the CSS Landscape"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(tidyverse)
+library(haven)
+library(scales)
+library(here)
+library(kableExtra)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, students will be able to:
+
+1. **Define** Computational Social Science and articulate how it is positioned at the intersection of multiple social-scientific disciplines and computer science.
+2. **Compare and contrast** the three classical epistemological traditions — positivism, interpretivism, and critical realism — in terms of their ontological commitments, methodological expressions, and limitations when applied to large-scale digital data.
+3. **Explain** the distinctions between deductive, inductive, and abductive reasoning and identify how each maps onto research workflows in CSS.
+4. **Critically evaluate** the "big data hubris" critique and its implications for the design of computational research, drawing on the Google Flu Trends case.
+5. **Identify and compare** the primary data source types used in CSS — digital trace data, surveys, administrative records, and text corpora — including their affordances and characteristic biases.
+6. **Apply** foundational research ethics concepts to CSS contexts, including IRB categories, informed consent, and algorithmic fairness, and design an ethically defensible CSS study.
+
+---
+
+# Epistemological Opening (10-Minute Framing)
+
+Before we write a single line of code or examine a single dataset, we must ask three questions that most methods courses skip entirely.
+
+**What kind of knowledge does this module produce?** This module produces *conceptual and methodological* knowledge — the ability to situate empirical work within philosophical traditions and to choose methods that align with the questions being asked. The knowledge it produces is not a measurement, a coefficient, or a topic cluster. It is the capacity to see what your analytical choices commit you to, and what they foreclose.
+
+**What does this module assume about social reality?** It assumes that social reality is complex, multiply determined, and partially tractable by formal methods. It does not assume that social reality is simply "out there" waiting to be discovered, nor that it is entirely constructed through discourse and observation. The module takes seriously the idea that humans are meaning-making agents whose actions are structured by forces — economic, institutional, cultural — that exceed individual intention, and that good CSS research must attend to both levels.
+
+**What can this module never tell us?** It cannot settle the meta-theoretical debates it introduces. Whether positivism, interpretivism, or critical realism provides the "correct" account of social reality is a philosophical question that is not adjudicated by data. What empirical work can do is make the best possible use of data given explicit assumptions — and be honest about what it cannot see. This module teaches you to name your assumptions rather than hide them. That is the beginning of scientific integrity.
+
+---
+
+# What Is Computational Social Science?
+
+## Field Origins
+
+Computational Social Science is a relatively young interdisciplinary field, but its intellectual genealogy is long. The modern field is typically dated to Duncan Watts's 2007 proposal in *Nature* that the social sciences were ripe for a data-driven revolution analogous to what had occurred in biology with genomics. The landmark public declaration came two years later with Lazer et al.'s 2009 *Science* paper, which introduced the term to a wide audience and argued that computational methods — network analysis, simulation, machine learning applied to digital data — could address questions of social structure and collective behavior at previously impossible scales ([Lazer et al., 2009, doi:10.1126/science.1167742](https://doi.org/10.1126/science.1167742)).
+
+A decade later, Lazer et al. (2020) returned to take stock of the field's maturation. Their review documented how CSS had moved from a promissory note to a sustained research program, with established journals, training institutes, and an increasingly professionalized workforce ([Lazer et al., 2020, doi:10.1126/science.aaz8170](https://doi.org/10.1126/science.aaz8170)). Yet they also noted persistent challenges: unequal access to platform data, the reproducibility crisis amplified by analytical flexibility in big data, and a troubling concentration of the most consequential research in a handful of institutions with exclusive data partnerships.
+
+Edelmann et al.'s 2020 review in the *Annual Review of Sociology* situated CSS more precisely within the sociological tradition, arguing that the field's contribution is not simply technical but theoretical — that new data types raise new questions about culture, stratification, and collective action that had been empirically intractable before ([Edelmann et al., 2020, doi:10.1146/annurev-soc-121919-054621](https://doi.org/10.1146/annurev-soc-121919-054621)).
+
+## The Disciplinary Intersection
+
+CSS does not belong to a single department. It lives at the intersection of sociology, political science, economics, psychology, communication, public health, geography, and computer science. Each discipline contributes a different set of theoretical commitments, methodological norms, and empirical concerns. What unifies them in CSS is a shared interest in using computation — not merely as a tool for faster number-crunching, but as a way of generating fundamentally new kinds of evidence about social life.
+
+"Computational" in CSS means three related things. First, it means *scale* — the ability to analyze millions of texts, billions of social interactions, or decades of administrative records that would be impossible to process manually. Second, it means *automation* — systematic, reproducible procedures for data collection, cleaning, and analysis that reduce idiosyncratic researcher influence. Third, it means *new data types* — social media posts, geolocation traces, clickstreams, sensor data, satellite imagery — that have no counterpart in the pre-digital research tradition and that carry with them new opportunities and new epistemological pitfalls.
+
+## Disciplines Table
+
+```{r disciplines-table}
+disciplines_df <- tibble(
+  Discipline        = c("Sociology", "Political Science", "Economics",
+                        "Psychology", "Communication", "Public Health", "Geography"),
+  `CSS Question`    = c("How does social structure shape information diffusion?",
+                        "How do social media filter bubbles form and persist?",
+                        "How do peer effects drive consumption decisions?",
+                        "How does platform design affect mood and cognition?",
+                        "How does framing spread through online networks?",
+                        "How do social determinants of health cluster geographically?",
+                        "How does urban form shape civic participation?"),
+  `Typical CSS Data` = c("Twitter/X follower networks; Reddit posts",
+                          "Twitter political accounts; legislative roll-call + text",
+                          "Credit card transaction data; e-commerce logs",
+                          "Facebook experimental data; survey + app logs",
+                          "News sharing networks; bot detection data",
+                          "EHR + geolocation; environmental sensor data",
+                          "Census tract data + mobility data; satellite imagery"),
+  `Landmark Paper`  = c("Watts & Strogatz 1998 (small-world networks)",
+                         "Bail et al. 2018 (echo chambers, Science)",
+                         "Chetty et al. 2014 (intergenerational mobility, QJE)",
+                         "Kramer et al. 2014 (emotional contagion, PNAS)",
+                         "Vosoughi et al. 2018 (fake news spreads faster, Science)",
+                         "Blumenshine et al. 2010 (influenza disparities, AJE)",
+                         "Chaney et al. 2018 (algorithmic confounding, RecSys)")
+)
+
+disciplines_df %>%
+  kbl(caption = "Disciplines, CSS Questions, Data Types, and Landmark Papers",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 12) %>%
+  column_spec(1, bold = TRUE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+---
+
+# The Fourth Space
+
+## Beyond the Methodological Triad
+
+For most of the twentieth century, social science methodology was organized around a binary: quantitative versus qualitative. By the 1990s, a significant scholarly community had argued for a third position — mixed methods — which combined the two in designs intended to exploit the strengths of each. CSS constitutes a *fourth* methodological space that is not reducible to any of the three.
+
+Why a fourth space and not simply a quantitative method? Because the epistemological assumptions underlying much CSS work differ fundamentally from those of survey research or experimental design. Survey data is collected for a research purpose, by a researcher, from a sample drawn to represent a population. Digital trace data, by contrast, is *generated* as a byproduct of behavior — people are not responding to a questionnaire about their political opinions; they are tweeting, liking, scrolling, and purchasing. This generates what Salganik (2018) calls a "found" rather than "designed" dataset, with radically different properties.
+
+Big data is not simply "more survey data." It is not a larger n drawn from the same sampling frame. It is data generated by the infrastructure of digital life, and it carries with them systematic biases that differ fundamentally from survey non-response. The people who are not on Twitter are not missing at random; they are older, poorer, less English-speaking, and politically less extreme than those who are. The people whose purchases are not tracked by a grocery store loyalty card are not a random draw from the population. The silences in digital trace data are as theoretically important as the data that are present, and they are harder to characterize.
+
+## The Big Data Hubris Critique
+
+The most consequential cautionary tale in CSS methodology is the Google Flu Trends case, analyzed by Lazer et al. (2014) in *Science* under the title "The Parable of Google Flu Trends." Google Flu Trends was launched in 2008 as a tool to predict influenza incidence by modeling search query volume. It worked brilliantly at first — better than CDC data, faster, and apparently without the two-week reporting lag that plagued official surveillance. It was celebrated as a proof of concept for the big data era.
+
+Then it broke. Dramatically. In 2013, Google Flu Trends overestimated peak flu prevalence by more than double. The failure was not a random error; it was structural. The model had been overfit to historical data without any theoretical account of *why* particular search terms predicted flu — it was pure correlation, with no mechanism. When user behavior changed (partly due to media coverage of flu, partly due to changes in Google's autocomplete algorithm), the correlation evaporated. The lesson Lazer et al. drew is blunt: big data analysis without theory, without transparency, and without validation against independent data sources is not science. It is curve-fitting dressed up in the authority of scale.
+
+## Bit by Bit: The Methodological Text
+
+Matthew Salganik's *Bit by Bit: Social Research in the Digital Age* (2018) is the foundational methodological text of CSS. Available free online at [bitbybitbook.com](https://www.bitbybitbook.com/), it organizes CSS research into five types:
+
+1. **Observing behavior** — using digital traces to observe what people actually do, not what they say they do. Examples include analyzing Wikipedia editing histories, Twitter retweet networks, or Airbnb review patterns.
+2. **Asking questions** — conducting surveys in the digital age, including wiki surveys, ecological momentary assessment, and machine-time interviewing at scale.
+3. **Running experiments** — leveraging platform infrastructure for randomized experiments at scales impossible in the laboratory, from Facebook's voting experiment to A/B tests by platforms themselves.
+4. **Creating mass collaboration** — citizen science, crowdsourcing, and human computation, where the "instrument" is a distributed network of contributors.
+5. **Ethics** — a standalone chapter, not an afterthought, treating ethical reasoning as a core methodological competence rather than a compliance checklist.
+
+## Goffman vs. Bail: A 300-Word Comparison
+
+Erving Goffman's *Asylums* (1961) is one of the most celebrated works of qualitative social science. Through a year of covert participant observation at St. Elizabeths Hospital in Washington, D.C., Goffman developed the concept of the "total institution" — an organization that controls every aspect of inmates' lives, systematically strips them of their prior identities, and replaces individual selfhood with an institutional identity. The power of the analysis lies in its granularity. Goffman documented the micro-practices by which staff degraded and reshaped patient identities: the intake procedures that stripped away clothing and personal effects; the privilege system that made minor dignities into rewards for compliance; the ways patients developed "secondary adjustments" — small acts of resistance and self-preservation — that demonstrated the persistence of selfhood even under total institutional pressure. No statistical analysis could have generated this account. It required immersion, sensitivity to meaning, and the willingness to see the hospital from the position of someone subject to it.
+
+Bail et al.'s (2017) computational approach to total institutions used text data from court records, administrative databases, and digital communications to trace the institutional careers of individuals through the criminal justice system. Where Goffman could study one institution with one researcher over one year, the computational approach covered thousands of individuals across dozens of facilities over decades. It could document systematic patterns — recidivism rates, network disruption, post-release economic outcomes — that were invisible to the ethnographer. But it was correspondingly blind to the meaning of those patterns. The administrative record does not capture the experience of the intake strip search; it records only that intake occurred.
+
+What each sees, the other cannot. Goffman sees the lived texture of institutional life; the computational approach sees its aggregate consequences. The comparison is not a competition. A mature CSS research program on total institutions would use both: the qualitative work to generate the theoretical concepts and the interpretive frame; the computational work to test whether those mechanisms operate at scale, and for whom they operate differently.
+
+---
+
+# Epistemological Foundations
+
+## Positivism
+
+Positivism in social science holds that the social world is governed by law-like regularities that can be discovered through systematic empirical observation. Its ontology is **realist**: social facts exist independently of our knowledge of them, and the task of science is to approximate those facts through increasingly refined measurement. Its epistemology is **empiricist**: knowledge derives from observation, and the criterion of scientific validity is predictive and explanatory success. Statements that cannot in principle be tested against observation are, from the positivist perspective, not scientific statements at all.
+
+In CSS, positivism expresses itself most clearly in large-N quantitative analysis — regression models, machine learning classifiers, network statistics — where the goal is to identify stable associations between variables that generalize across contexts. The GSS trust items provide a clean example: we can model institutional confidence as a function of demographic and attitudinal variables, interpret the coefficients as estimates of population-level associations, and evaluate the model's fit. The positivist assumption is that the items measure something real — confidence in institutions — and that the regression recovers a genuine pattern in social reality.
+
+The limitation of positivism in CSS is what it cannot see: the *meaning* of the constructs it measures. A regression can tell us that education predicts confidence in the federal government, but it cannot tell us what "confidence in the federal government" means to a rural white respondent in 2016 versus a Black urban respondent in 1980. Positivism risks treating the map as the territory — assuming that the operationalization captures the construct, and that the construct means the same thing across groups and historical moments.
+
+```{r positivism-ols}
+set.seed(42)
+
+# Synthetic GSS-style data for institutional trust example
+n <- 1200
+gss_synth <- tibble(
+  id        = 1:n,
+  year      = sample(2000:2022, n, replace = TRUE),
+  age       = round(rnorm(n, 48, 16)),
+  educ      = sample(0:20, n, replace = TRUE,
+                     prob = c(rep(0.01, 9), 0.12, 0.15, 0.20,
+                              0.18, 0.10, 0.07, 0.05, 0.04, 0.03,
+                              0.03, 0.02, 0.01)),
+  female    = rbinom(n, 1, 0.52),
+  income    = round(rnorm(n, 50000, 25000)),
+  race      = sample(c("White", "Black", "Hispanic", "Other"),
+                     n, replace = TRUE, prob = c(0.62, 0.13, 0.17, 0.08)),
+  # Trust items: 1 = hardly any, 2 = some, 3 = a great deal
+  confinan  = sample(1:3, n, replace = TRUE, prob = c(0.28, 0.52, 0.20)),
+  conjudge  = sample(1:3, n, replace = TRUE, prob = c(0.22, 0.48, 0.30)),
+  confed    = sample(1:3, n, replace = TRUE, prob = c(0.35, 0.45, 0.20))
+) %>%
+  mutate(
+    trust_index = (confinan + conjudge + confed) / 3,
+    educ_std    = scale(educ)[, 1],
+    age_std     = scale(age)[, 1],
+    log_income  = log(pmax(income, 1000))
+  )
+
+# OLS model: positivist expression
+m_trust <- lm(trust_index ~ educ_std + age_std + female + log_income + 
+                factor(race), data = gss_synth)
+
+summary(m_trust)
+```
+
+```{r positivism-plot}
+# Predicted trust by education level
+pred_df <- tibble(
+  educ_std   = seq(-2, 2, length.out = 100),
+  age_std    = 0,
+  female     = 0,
+  log_income = mean(gss_synth$log_income),
+  race       = "White"
+)
+pred_df$trust_pred <- predict(m_trust, newdata = pred_df)
+
+ggplot(pred_df, aes(x = educ_std, y = trust_pred)) +
+  geom_ribbon(aes(ymin = trust_pred - 0.1, ymax = trust_pred + 0.1),
+              alpha = 0.2, fill = "#2c3e50") +
+  geom_line(linewidth = 1, color = "#2c3e50") +
+  labs(title = "Predicted Institutional Trust by Education (Positivist OLS)",
+       subtitle = "Other predictors held at mean/mode",
+       x = "Education (standardized)",
+       y = "Predicted Trust Index (1–3)",
+       caption = "Source: Synthetic GSS-style data, n=1200") +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold"))
+```
+
+## Interpretivism
+
+Interpretivism, rooted in Max Weber's concept of *Verstehen* (interpretive understanding), holds that social science requires a fundamentally different epistemology from natural science because its subject matter — human action — is inherently meaningful. Social actors do not merely behave; they *act*, in the sense that they orient themselves to interpretations of the world, to norms, to other actors' anticipated responses. To explain social action is therefore not to identify covering laws but to achieve understanding of the meanings that motivate behavior from the actor's point of view.
+
+Clifford Geertz elaborated this tradition into "thick description" — the practice of reading social behavior not as isolated acts but as texts embedded in layers of symbolic meaning. A wink, Geertz famously observed, can be a twitch, a conspiratorial signal, or a parody of a conspiratorial signal. To observe the behavior is not to understand it; understanding requires interpretive immersion in the symbolic system within which it occurs.
+
+Computational approaches offer a partial bridge. Computational grounded theory, as developed by Nelson (2020), uses algorithmic tools — topic modeling, word embeddings, co-occurrence networks — as aids to the iterative interpretive process that characterizes grounded theory. The algorithms do not replace interpretation; they surface patterns in large textual corpora that the researcher then reads, codes, and theorizes. The same GSS trust items, viewed interpretively, become objects of suspicion: do they measure "trust" in any meaningful sense, or do they measure something more like political alignment? The interpretivist researcher would want to know what respondents *mean* when they say they have "a great deal" of confidence in the Supreme Court — and whether that meaning has shifted across historical moments.
+
+```{r interpretivism-frequencies}
+# Interpretive framing: treat trust items as discourse indicators,
+# examine distribution as a sociological text rather than a dependent variable
+
+trust_labels <- c("1" = "Hardly any", "2" = "Some", "3" = "A great deal")
+
+gss_synth %>%
+  select(confinan, conjudge, confed) %>%
+  pivot_longer(everything(), names_to = "institution", values_to = "trust") %>%
+  mutate(
+    institution = recode(institution,
+      confinan = "Financial institutions",
+      conjudge = "Supreme Court",
+      confed   = "Federal government"
+    ),
+    trust_label = trust_labels[as.character(trust)]
+  ) %>%
+  count(institution, trust_label) %>%
+  mutate(
+    trust_label = factor(trust_label,
+                         levels = c("Hardly any", "Some", "A great deal"))
+  ) %>%
+  ggplot(aes(x = trust_label, y = n, fill = institution)) +
+  geom_col(position = "dodge", alpha = 0.85) +
+  scale_fill_manual(values = c("#2c3e50", "#e74c3c", "#27ae60")) +
+  labs(
+    title = "Distribution of Trust Responses (Interpretivist Reading)",
+    subtitle = "Treating response distributions as sociological facts requiring interpretation",
+    x = "Response", y = "Count", fill = "Institution",
+    caption = "Interpretivist note: 'Hardly any' for the federal government\nmay mean distrust, cynicism, or sophisticated realism — these are not equivalent."
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold"),
+        legend.position = "bottom")
+```
+
+## Critical Realism
+
+Critical realism, developed primarily by Roy Bhaskar, offers a third position that neither reduces social reality to observable regularities (positivism) nor to actor meanings (interpretivism). Bhaskar distinguishes three strata of reality: the **empirical** (what we observe), the **actual** (events that occur whether or not observed), and the **real** (the underlying structures and mechanisms that generate events). The goal of science, on this account, is to move from empirical regularities to explanatory accounts of the mechanisms — the real — that generate them.
+
+For CSS, critical realism suggests that statistical associations and text patterns are data about the empirical level, but the explanatory task requires theorizing the mechanisms that operate at the level of the real. A network analysis might reveal that information diffuses faster in partisan communities (empirical); critical realist explanation asks *why* — what mechanisms of motivated reasoning, identity threat, and social reinforcement (real) generate that pattern? The interaction model below approximates mechanism-level explanation by allowing the relationship between variables to differ across group contexts — a rudimentary but illustrative gesture toward mechanism.
+
+```{r critical-realism-interaction}
+set.seed(42)
+
+# Interaction model: mechanism approximation
+# Does the education-trust relationship differ by partisan alignment?
+gss_synth2 <- gss_synth %>%
+  mutate(
+    partisan = sample(c("Democrat", "Republican", "Independent"),
+                      n(), replace = TRUE, prob = c(0.38, 0.30, 0.32))
+  )
+
+m_interact <- lm(trust_index ~ educ_std * partisan + age_std + log_income,
+                 data = gss_synth2)
+
+# Visualise interaction
+expand.grid(
+  educ_std   = seq(-2, 2, length.out = 60),
+  partisan   = c("Democrat", "Republican", "Independent"),
+  age_std    = 0,
+  log_income = mean(gss_synth2$log_income)
+) %>%
+  as_tibble() %>%
+  mutate(trust_pred = predict(m_interact, newdata = .)) %>%
+  ggplot(aes(x = educ_std, y = trust_pred, color = partisan, group = partisan)) +
+  geom_line(linewidth = 1.2) +
+  scale_color_manual(values = c("Democrat" = "#3498db",
+                                 "Republican" = "#e74c3c",
+                                 "Independent" = "#95a5a6")) +
+  labs(
+    title = "Education × Partisanship Interaction on Institutional Trust",
+    subtitle = "Critical realist reading: interaction as a trace of underlying mechanisms",
+    x = "Education (standardized)", y = "Predicted Trust Index",
+    color = "Partisanship",
+    caption = "Critical realist note: the differing slopes suggest that education\noperates through different mechanisms for partisan groups."
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold"),
+        legend.position = "bottom")
+```
+
+## Epistemological Traditions Comparison Table
+
+```{r epistemology-table}
+epistemology_df <- tribble(
+  ~Tradition,         ~Ontology,                      ~Epistemology,                    ~`What It Asks`,                           ~`CSS Method`,                          ~`CSS Limitation`,
+  "Positivism",       "Social facts are real,\nexternal to observers",         "Knowledge from systematic\nobservation; value-free",    "What is the relationship\nbetween X and Y?",             "Regression, ML, network\nstatistics, NLP at scale",   "Cannot access meaning;\nrisk of ecological fallacy",
+  "Interpretivism",   "Reality is socially\nconstructed; context-dependent",  "Knowledge requires\nunderstanding of meaning",      "What does this behavior\nmean to actors?",                "Computational GT, close\nreading, qualitative",        "Difficult to scale;\nresearcher reflexivity required",
+  "Critical Realism", "Stratified reality: empirical,\nactual, real (mechanisms)", "Knowledge = causal\nmechanism explanation",       "What mechanism generates\nthis pattern?",                "Agent-based models,\nprocess tracing + ML",         "Mechanisms hard to\nidentify from observational data",
+  "Pragmatism",       "Reality is what works;\ntruth is provisional",           "Mixed; what generates\nuseful knowledge?",           "What approach best\nanswers this question?",           "Mixed methods; design\nfor purpose",                   "Risk of atheoretical\nopportunism"
+)
+
+epistemology_df %>%
+  kbl(caption = "Epistemological Traditions in Social Science and CSS",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE, width = "12%") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+## Deductive, Inductive, and Abductive Reasoning
+
+**Deductive reasoning** moves from theory to observation. You begin with a general theory — say, that social capital reduces crime — derive a testable hypothesis — neighborhoods with denser civic associations will have lower rates of violent crime — and test it against data. The data can disconfirm the hypothesis, providing grounds for revising the theory. In CSS, deductive reasoning appears in confirmatory data analysis: you specify a model before seeing the data, derive predictions, and evaluate fit. The risk of deduction in CSS is that it requires good theory, and in domains where theory is underdeveloped — which is most digital social life — deductive tests may be premature. You cannot deduce predictions from a theory you do not yet have.
+
+**Inductive reasoning** moves from observation to theory. You examine patterns in data and generalize from them to broader claims. Classic grounded theory is inductive: you read transcripts, identify recurring themes, and build theoretical categories bottom-up. In CSS, inductive reasoning appears in exploratory data analysis, topic modeling, and unsupervised clustering — you let the data speak before imposing a theoretical frame. The risk of induction is overfitting and post-hoc theorizing: if you look long enough at a large dataset, you will find patterns, and the temptation to theorize those patterns as meaningful is strong. Gelman's garden of forking paths applies here with particular force.
+
+**Abductive reasoning** — associated with the philosopher C.S. Peirce and increasingly advocated in qualitative methodology (Timmermans & Tavory, 2012) — moves iteratively between theory and data, treating surprising findings as the productive starting point for theoretical revision. In CSS, abductive reasoning is the logic underlying approaches like computational grounded theory: you run a topic model, find a topic that does not match your expectations, read the documents that generate it, revise your theoretical frame, and iterate. The workflow below illustrates this cycle.
+
+```{r abductive-workflow}
+set.seed(42)
+
+# Abductive workflow: start with pattern → sample → refine
+# Simulated: topic-like clusters in text data
+n_docs <- 200
+doc_df <- tibble(
+  doc_id = 1:n_docs,
+  # Simulate three latent "themes" with different word profiles
+  theme = sample(c("economic_anxiety", "cultural_threat", "institutional_distrust"),
+                 n_docs, replace = TRUE, prob = c(0.40, 0.35, 0.25)),
+  # Simulated sentiment score
+  sentiment = case_when(
+    theme == "economic_anxiety"       ~ rnorm(n_docs, -0.3, 0.5),
+    theme == "cultural_threat"        ~ rnorm(n_docs, -0.5, 0.4),
+    theme == "institutional_distrust" ~ rnorm(n_docs, -0.6, 0.4)
+  ),
+  # Simulated word count
+  word_count = round(rlnorm(n_docs, log(80), 0.5))
+)
+
+# Step 1: Pattern discovery — distribution of sentiment by inferred theme
+p1 <- doc_df %>%
+  ggplot(aes(x = sentiment, fill = theme)) +
+  geom_density(alpha = 0.6) +
+  scale_fill_manual(values = c("#e74c3c", "#3498db", "#27ae60")) +
+  labs(title = "Step 1: Pattern Discovery (Abductive)",
+       subtitle = "Unexpected overlap between 'economic anxiety' and 'cultural threat' themes",
+       x = "Sentiment score", y = "Density", fill = "Inferred theme") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+
+print(p1)
+
+# Step 2: Sample for close reading — documents at the intersection
+# (In practice: researcher reads these to understand the pattern)
+boundary_docs <- doc_df %>%
+  filter(theme %in% c("economic_anxiety", "cultural_threat"),
+         sentiment > -0.4, sentiment < -0.1) %>%
+  slice_max(order_by = word_count, n = 5)
+
+cat("Documents sampled for abductive close reading:\n")
+print(boundary_docs)
+
+# Step 3: After reading, researcher revises categories
+# Here we simulate the refinement: some "economic anxiety" docs 
+# are recoded as "mixed grievance" based on close reading
+set.seed(42)
+doc_df_refined <- doc_df %>%
+  mutate(
+    theme_refined = case_when(
+      theme == "economic_anxiety" & sentiment < -0.2 ~ "mixed_grievance",
+      theme == "cultural_threat"  & sentiment > -0.3 ~ "mixed_grievance",
+      TRUE ~ theme
+    )
+  )
+
+cat("\nTheme distribution before and after abductive refinement:\n")
+left_join(
+  count(doc_df, theme, name = "original_n"),
+  count(doc_df_refined, theme_refined, name = "refined_n") %>%
+    rename(theme = theme_refined),
+  by = "theme"
+) %>%
+  print()
+```
+
+---
+
+# Quantitative vs. Qualitative vs. Mixed: Not a War
+
+## What Qualitative Research Actually Does
+
+The persistent caricature of qualitative research — that it is "just stories," a placeholder for rigorous analysis, or an acceptable substitute only when the data are thin — is both intellectually wrong and professionally damaging. Qualitative research does specific things that quantitative analysis structurally cannot. It generates the theoretical concepts and empirical categories that quantitative research then measures. It accesses the meaning-layer of social life — what actors intend, how they interpret situations, what norms structure their choices — that surveys and administrative records cannot reach. It is the primary method for studying rare or extreme events, for understanding processes that unfold over time in complex ways, and for producing accounts of social experience that preserve its texture and contingency.
+
+Ethnography, in-depth interviews, and discourse analysis do not merely collect stories: they generate systematic evidence about meaning, mechanism, and social process. Goffman's *Asylums* was not a collection of anecdotes; it was a rigorous theoretical argument, built from systematic observation, about the social organization of self. Patricia Ewick and Susan Silbey's *The Common Place of Law* used interview data across hundreds of respondents to develop a typology of legal consciousness that no survey could have produced, because the categories themselves emerged from the data. What qualitative research requires — reflexivity, theoretical sensitivity, systematic coding, transparent procedure — is as demanding as the technical requirements of quantitative analysis. The difference is in what kind of knowledge the procedure produces, not in whether it is rigorous.
+
+## What Quantitative Research Actually Does
+
+Quantitative research establishes the scope and distribution of social phenomena. It answers questions that qualitative research structurally cannot: how common is this? Is this association spurious? Does this pattern generalize across contexts? It is the appropriate tool when the theoretical concepts are sufficiently developed to be operationalized, when the population of interest is large enough that representativeness matters, and when the research question concerns the magnitude of an effect or association.
+
+The contemporary critique of quantitative social science — much of it justified — focuses on the misuse of null hypothesis significance testing. The American Statistical Association's 2019 statement (Wasserstein et al., 2019) was blunt: a p-value below 0.05 does not mean an effect is real, important, or replicable. It means only that the observed data would be unlikely if the null hypothesis were exactly true — a weak and easily satisfied criterion. The obsession with p < 0.05 has produced a literature distorted by publication bias, p-hacking, and the presentation of effect sizes that are statistically significant but substantively trivial. The response — confidence intervals, effect size reporting, pre-registration, Bayesian inference — represents genuine methodological progress. Quantitative CSS researchers should adopt these practices as default, not as optional upgrades.
+
+## Mixed Methods as a Third Paradigm
+
+Mixed methods research has developed from a pragmatic compromise into a coherent methodological paradigm with its own logic, typology, and standards. Creswell and Plano Clark (2018) provide the canonical framework, distinguishing sequential, concurrent, and transformative designs. Tashakkori and Teddlie (2010) elaborate the philosophical underpinnings, arguing that pragmatism provides the most defensible epistemological foundation for mixed methods — not as a rejection of philosophy, but as a commitment to selecting methods based on their fitness for the research question rather than their membership in a paradigmatic club.
+
+The core contribution of mixed methods is integration — not the mere combination of two data types, but the production of an inference that neither method could have generated alone. A sequential exploratory design (qualitative first, then quantitative) is not just a survey with some interviews attached; the qualitative work generates the theoretical categories that make the quantitative instrument meaningful. A concurrent triangulation design uses convergence and divergence between methods as evidence: if qualitative and quantitative findings agree, confidence is warranted; if they diverge, the divergence is itself a finding that demands theoretical explanation.
+
+## CSS as a Fourth Space
+
+CSS does not simply add computational tools to one of the three existing paradigms. It creates a genuinely new methodological space because it works with a new kind of data — generated trace data — that has different epistemological properties from either designed qualitative or designed quantitative data. The research designs it enables — large-scale experiments embedded in platform infrastructure, natural language analysis of hundreds of millions of texts, simulation of counterfactual social worlds — have no precedent in pre-digital methodology.
+
+This does not mean CSS transcends the epistemological debates that define the first three paradigms. On the contrary, it inherits them in new forms. The question of whether a topic model "discovers" structure that is really in the data or imposes structure through its hyperparameters is a version of the positivism/interpretivism debate. The question of whether a platform experiment studies the population of interest or a self-selected convenience sample of platform users is a version of the external validity debate. CSS does not escape methodology; it requires methodological thinking that is more sophisticated than any of the three classical paradigms alone, because it operates with data types that those paradigms were not designed to address.
+
+## Four Paradigm Comparison Table
+
+```{r paradigm-table}
+paradigm_df <- tribble(
+  ~Paradigm,       ~Epistemology,             ~Data,                       ~Strength,                          ~Limitation,                       ~`CSS Role`,
+  "Qualitative",   "Interpretive; meaning-centered", "Texts, observations, interviews", "Access to meaning, mechanism,\nprocess; theoretical generativity", "Difficult to scale;\nrepresentativeness concerns", "Generates constructs;\nvalidates computational findings",
+  "Quantitative",  "Positivist; law-seeking",  "Surveys, experiments,\nadmin records",           "Generalizability; causal inference;\neffect size estimation",          "Requires pre-specified\nconstructs; misses meaning",       "Tests CSS-generated hypotheses;\nprovides benchmarks",
+  "Mixed Methods", "Pragmatist; pluralist",    "Both, integrated",          "Compensatory strengths;\nricher inference",                  "Complexity; resource-intensive;\nintegration often weak",       "CSS often IS mixed methods\nat scale (NLP + survey)",
+  "CSS",           "Pluralist; data-driven",   "Digital trace, text,\nnetwork, sensor data",     "Scale; naturalness of behavior;\nnew phenomena accessible",          "Platform bias; missing\noffline; opaque algorithms",       "Native paradigm; builds\non and feeds back to all three"
+)
+
+paradigm_df %>%
+  kbl(caption = "Four Methodological Paradigm Comparison",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(4, background = "#eaf4fb")
+```
+
+---
+
+# Data Sources in CSS
+
+## Overview of Data Types
+
+CSS draws on four primary families of data, each with characteristic affordances and limitations.
+
+**Digital trace data** is generated as a byproduct of activity on digital platforms — social media posts, search queries, clickstreams, geolocation pings, purchase logs. Its advantages are scale (billions of observations), naturalness (behavior is not elicited, it occurs), and temporal resolution (real-time or near-real-time). Its limitations are serious: platform bias (the users of any given platform are not a representative sample of any population); the missing offline population (many consequential people and events leave no digital trace); the opacity of platform algorithms that shape what is shown and recorded; and the instability of data access, as platform API policies change.
+
+**Survey data** remains the backbone of empirical social science for good reason. Well-designed probability samples provide representativeness that digital trace data cannot; theory-driven instruments operationalize constructs with known measurement properties; longitudinal panel designs allow causal inference in observational settings. Limitations include social desirability bias, mode effects (online vs. phone vs. face-to-face), declining response rates, and the structural inability to capture behavior that respondents are unaware of or unwilling to report.
+
+**Administrative records** — tax filings, school enrollment data, criminal justice records, health records — are generated for bureaucratic purposes and repurposed for research. Their advantages are comprehensiveness (everyone in a jurisdiction is covered), longitudinal depth (decades of records), and behavioral reality (they record actual outcomes, not self-reports). Their limitations include restricted access (most administrative data requires formal data-sharing agreements or synthetic replications), the fact that they are structured by administrative categories that may not map onto theoretical constructs, and systematic exclusion of populations that interact minimally with formal institutions.
+
+**Text corpora** — news archives, social media posts, digitized books, court opinions, legislative debates — are among the richest data sources for CSS because they contain naturally occurring language that reflects how people think and communicate. Their affordances include the availability of meaning (text is the primary medium of culture), historical depth (the Google Books corpus extends centuries), and the possibility of longitudinal analysis across decades of news or legislation. Limitations include non-representativeness (published text reflects publication decisions as well as thoughts); the requirement for computational NLP methods that impose their own assumptions; and the interpretive challenge of determining what word frequencies or topic distributions *mean* sociologically.
+
+## Working R Code: GSS Data Analysis
+
+```{r gss-load}
+# Load GSS via gssr package, with synthetic fallback if not installed
+if (requireNamespace("gssr", quietly = TRUE)) {
+  library(gssr)
+  data(gss_all)
+  gss_data <- gss_all %>%
+    select(year, happy, polviews, educ, race, sex, age,
+           confinan, conjudge, confed) %>%
+    filter(!is.na(year))
+  cat("GSS data loaded via gssr package.\n")
+  cat("Years available:", min(gss_data$year, na.rm=TRUE), "to",
+      max(gss_data$year, na.rm=TRUE), "\n")
+} else {
+  # Synthetic fallback
+  set.seed(42)
+  n_synth <- 3000
+  gss_data <- tibble(
+    year     = sample(1972:2022, n_synth, replace = TRUE),
+    happy    = sample(1:3, n_synth, replace = TRUE, prob = c(0.12, 0.53, 0.35)),
+    polviews = sample(1:7, n_synth, replace = TRUE,
+                      prob = c(0.07, 0.11, 0.18, 0.22, 0.18, 0.14, 0.10)),
+    educ     = sample(0:20, n_synth, replace = TRUE,
+                      prob = c(rep(0.005, 8), 0.12, 0.10, 0.18,
+                               0.20, 0.14, 0.08, 0.05, 0.04,
+                               0.03, 0.02, 0.015, 0.01, 0.005)),
+    race     = sample(c("White", "Black", "Other"), n_synth,
+                      replace = TRUE, prob = c(0.72, 0.14, 0.14)),
+    sex      = sample(1:2, n_synth, replace = TRUE, prob = c(0.47, 0.53)),
+    age      = round(rnorm(n_synth, 47, 17)),
+    confinan = sample(1:3, n_synth, replace = TRUE, prob = c(0.28, 0.52, 0.20)),
+    conjudge = sample(1:3, n_synth, replace = TRUE, prob = c(0.22, 0.48, 0.30)),
+    confed   = sample(1:3, n_synth, replace = TRUE, prob = c(0.35, 0.45, 0.20))
+  )
+  cat("gssr not installed. Using synthetic GSS-style data (n =", n_synth, ").\n")
+  cat("Install gssr: remotes::install_github('kjhealy/gssr')\n")
+}
+```
+
+```{r gss-glimpse}
+glimpse(gss_data)
+```
+
+```{r gss-summary}
+# Summary of three key variables
+gss_data %>%
+  select(happy, polviews, educ) %>%
+  summary()
+```
+
+```{r gss-happiness-trend}
+# Publication-ready trend plot: happiness by year
+happiness_trend <- gss_data %>%
+  filter(!is.na(happy), !is.na(year)) %>%
+  mutate(
+    happy_label = factor(happy,
+                         levels = 1:3,
+                         labels = c("Not too happy", "Pretty happy", "Very happy"))
+  ) %>%
+  group_by(year, happy_label) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  group_by(year) %>%
+  mutate(prop = n / sum(n)) %>%
+  ungroup()
+
+ggplot(happiness_trend, aes(x = year, y = prop,
+                             color = happy_label, group = happy_label)) +
+  geom_line(linewidth = 1.0, alpha = 0.8) +
+  geom_point(size = 1.5, alpha = 0.6) +
+  geom_smooth(method = "loess", span = 0.4, se = FALSE,
+              linewidth = 0.5, linetype = "dashed") +
+  scale_y_continuous(labels = percent_format(accuracy = 1)) +
+  scale_color_manual(
+    values = c("Not too happy" = "#e74c3c",
+               "Pretty happy"  = "#f39c12",
+               "Very happy"    = "#27ae60")
+  ) +
+  labs(
+    title    = "Self-Reported Happiness in the United States, 1972–2022",
+    subtitle = "GSS Item: 'Taken all together, how would you say things are these days?'",
+    x        = "Survey Year",
+    y        = "Proportion of Respondents",
+    color    = "Happiness Level",
+    caption  = "Source: General Social Survey (GSS). Dashed lines: LOESS smoothers."
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title    = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(size = 11, color = "grey40"),
+    legend.position = "bottom",
+    panel.grid.minor = element_blank()
+  )
+```
+
+---
+
+# Research Ethics in CSS
+
+## IRB Categories
+
+Research involving human subjects in the United States is governed by the Common Rule, which establishes three levels of IRB review. The table below maps these categories onto CSS-specific study examples.
+
+```{r irb-table}
+irb_df <- tribble(
+  ~Category,     ~`Review Level`,          ~Criteria,                                       ~`CSS Study Example`,
+  "Exempt",      "No ongoing IRB oversight", "Minimal risk; publicly available data;\neducational settings",  "Analysis of public Twitter posts;\nanalysis of published news archives;\nsurvey of normal educational practices",
+  "Expedited",   "Expedited review\n(IRB chair or designated member)", "Minimal risk but not exempt;\nmost behavioral and survey research", "Online survey of adult political attitudes;\nanalysis of de-identified administrative\nrecords; passive monitoring of location\ndata with consent",
+  "Full Board",  "Convened IRB review",    "More than minimal risk;\nvulnerable populations;\ndeceptive procedures",  "Deceptive platform experiments;\nresearch with prisoners or minors;\nre-identification risk; research on\nillegal behavior"
+)
+
+irb_df %>%
+  kbl(caption = "IRB Review Categories with CSS Study Examples",
+      booktabs = TRUE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 12) %>%
+  column_spec(1, bold = TRUE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(3, background = "#fdecea")
+```
+
+## Case Study: Facebook Emotional Contagion
+
+**Research question:** Can emotional states be transferred to others through exposure to emotional content in a social media news feed — i.e., does emotional contagion operate through online text?
+
+**Method:** Kramer, Guillory, and Hancock (2014) used Facebook's infrastructure to randomly reduce the proportion of positive or negative emotional content seen by approximately 689,003 users for one week, without their knowledge. Posts made by these users during and after the manipulation were then analyzed using LIWC (Linguistic Inquiry and Word Count) to assess whether emotional content in posts changed as a function of the feed manipulation.
+
+**Ethical violation:** The study was conducted without participants' informed consent. Users had agreed to Facebook's data use policy, which the researchers cited as covering the study, but that policy did not constitute meaningful informed consent to participation in a psychological experiment. The study involved deception (participants did not know their feeds were being manipulated for research purposes) and emotional manipulation (some participants were exposed to more negative content, potentially worsening their mood). The fact that no additional harm beyond normal platform use was demonstrated does not resolve the consent problem. Research participants have a right to know they are research participants — a right that cannot be waived by accepting a platform's terms of service.
+
+**What should have been done:** The researchers should have submitted the protocol to Cornell's IRB *before* data collection (they received post-hoc IRB approval that was procedurally irregular). They should have designed an opt-in consent mechanism, even if that introduced selection bias. Alternatively, they could have analyzed observational data — the natural variation in feed content — without experimental manipulation. The findings would have been weaker but the ethical standing unimpeachable. The study's conclusions would likely have been similar; the violation was not methodologically necessary.
+
+## Algorithmic Bias Simulation
+
+```{r algorithmic-bias}
+set.seed(42)
+
+# Simulate a binary classifier with disparate false positive rates
+n_group <- 500
+
+classifier_df <- bind_rows(
+  tibble(
+    group       = "Group A",
+    true_label  = c(rep(1, 250), rep(0, 250)),
+    # Group A: classifier has FPR = 0.10
+    pred_label  = c(
+      rbinom(250, 1, 0.85),   # TP rate = 0.85
+      rbinom(250, 1, 0.10)    # FP rate = 0.10
+    )
+  ),
+  tibble(
+    group       = "Group B",
+    true_label  = c(rep(1, 250), rep(0, 250)),
+    # Group B: classifier has FPR = 0.30 — disparate impact
+    pred_label  = c(
+      rbinom(250, 1, 0.80),   # TP rate = 0.80
+      rbinom(250, 1, 0.30)    # FP rate = 0.30
+    )
+  )
+)
+
+# Compute error rates by group
+bias_summary <- classifier_df %>%
+  group_by(group, true_label) %>%
+  summarise(
+    n              = n(),
+    predicted_pos  = sum(pred_label),
+    .groups        = "drop"
+  ) %>%
+  mutate(
+    label_type = if_else(true_label == 1, "True Positive Rate", "False Positive Rate"),
+    rate       = predicted_pos / n
+  ) %>%
+  select(group, label_type, rate)
+
+bias_summary %>%
+  pivot_wider(names_from = group, values_from = rate) %>%
+  mutate(
+    `Rate Gap`         = `Group B` - `Group A`,
+    `Disparate Impact` = round(`Group B` / `Group A`, 3)
+  ) %>%
+  kbl(caption = "Classifier Error Rates by Group: Disparate Impact Analysis",
+      digits = 3) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"),
+                full_width = FALSE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(1, background = "#fdecea")  # Highlight false positive row
+
+cat("\nDisparate Impact Ratio (FPR Group B / FPR Group A):\n")
+fpr_a <- bias_summary %>%
+  filter(group == "Group A", label_type == "False Positive Rate") %>%
+  pull(rate)
+fpr_b <- bias_summary %>%
+  filter(group == "Group B", label_type == "False Positive Rate") %>%
+  pull(rate)
+cat(sprintf("FPR Group A: %.3f | FPR Group B: %.3f | Ratio: %.3f\n",
+            fpr_a, fpr_b, fpr_b / fpr_a))
+cat("A disparate impact ratio > 1.25 is generally considered evidence\nof algorithmic discrimination (cf. 80% rule in employment law).\n")
+```
+
+## Informed Consent in Digital Research: 10-Item Checklist
+
+Research involving digital data and human subjects should satisfy the following standards before data collection begins:
+
+- [ ] **1. Meaningful disclosure:** Participants (or affected users) are informed of the study's purpose, procedures, and data uses in plain language — not buried in terms of service.
+- [ ] **2. Voluntariness:** Participation is free from coercion or undue inducement; refusal to participate carries no penalty.
+- [ ] **3. Comprehension:** The research team has verified that the consent information is comprehensible to the target population (language, literacy, digital literacy).
+- [ ] **4. Opt-out mechanism:** Participants can withdraw their data or discontinue participation at any time, with a clearly described procedure.
+- [ ] **5. Data minimization:** Only data necessary for the research question is collected; no ancillary personal data is retained.
+- [ ] **6. Storage and security:** Data storage, security measures, retention periods, and deletion procedures are specified.
+- [ ] **7. Re-identification risk:** The protocol includes an assessment of re-identification risk for anonymized or pseudonymized data, particularly for small-group or rare-event populations.
+- [ ] **8. Third-party sharing:** Any sharing of data with other researchers, platforms, or commercial partners is disclosed.
+- [ ] **9. Deception (if applicable):** Any deceptive elements are justified as scientifically necessary, minimal in harm, and followed by debriefing.
+- [ ] **10. Vulnerable populations:** If the study involves minors, prisoners, people with cognitive impairments, or other vulnerable groups, additional protections are in place and IRB has reviewed at the Full Board level.
+
+---
+
+# Real-World Anchors
+
+## Anchor 1: Salganik et al. (2006) — The Music Market Experiment
+
+Matthew Salganik, Peter Sheridan Dodds, and Duncan Watts's 2006 *Science* paper "Experimental Study of Inequality and Unpredictability in an Artificial Cultural Market" is one of the most elegant demonstrations of what computation makes possible in social science. The researchers built an online music download site and randomly assigned visitors to one of nine conditions: one "independent" condition where song quality information was available but no information about what others had downloaded, and eight "social influence" worlds where participants could see a real-time count of how many times each song had been downloaded by others in their world.
+
+The finding was striking. In the independent condition, song quality predicted success reasonably well — better songs tended to be downloaded more often. In the social influence conditions, outcomes were dramatically more unequal and unpredictable. The same songs achieved very different levels of popularity across the eight social worlds, despite being drawn from the same pool of participants and songs. Success was not simply a function of quality; it was path-dependent, shaped by early random variation in which songs happened to receive initial downloads. A song that got lucky early became a hit; the same song in a different social world might remain obscure.
+
+The theoretical contribution is to cultural sociology: it provides causal evidence for the "social influence" mechanism that Bourdieu and others had theorized, while simultaneously demonstrating that cultural markets are inherently unpredictable — outcomes are not determined ex ante by quality or taste but are constructed through social interaction. The methodological contribution is equally important: this experiment was only possible because the web provided infrastructure for recruiting thousands of participants, randomly assigning them to independent experimental conditions, and recording their behavior in real time. No laboratory could have done it at this scale; no survey could have measured actual behavior rather than stated preferences.
+
+## Anchor 2: Goffman vs. Computational Institution Analysis
+
+| Dimension             | Goffman's *Asylums* (1961)                          | Computational Institution Analysis                        |
+|-----------------------|-----------------------------------------------------|-----------------------------------------------------------|
+| **Research Question** | How does a total institution transform self-identity? | What are the aggregate outcomes of institutional contact? |
+| **Method**            | Covert participant observation, one site, one year  | Admin data + text analysis, thousands of individuals, decades |
+| **What It Sees**      | Micro-practices of degradation; secondary adjustments; the lived phenomenology of institutional life | Recidivism rates; network disruption; economic trajectories; differential outcomes by race and class |
+| **What It Misses**    | Scale, generalizability; differential outcomes by group; long-run consequences | Meaning of the experience; variation in individual response; the social organization of daily life inside institutions |
+| **What the Combination Reveals** | Whether the mechanisms Goffman identified — degradation ceremonies, privilege systems, secondary adjustments — are related to the long-run outcomes the computational analysis documents; and for whom these mechanisms operate differently |
+
+---
+
+# Exercises
+
+**Exercise 1:** Using the GSS data loaded above (or the synthetic fallback), plot the distribution of `polviews` (political views on a 7-point scale from extremely liberal to extremely conservative) across survey years from 1972 to the present. Does the distribution appear to shift directionally? Does polarization — measured as increasing variance or bimodality — appear to accelerate in any historical period?
+
+*Hint:* Try `geom_density()` with `fill = factor(year)` or compute the interquartile range by year and plot it as a trend. The `polviews` item runs from 1 (extremely liberal) to 7 (extremely conservative), so a trend in the mean indicates directional shift while increasing variance indicates polarization.
+
+---
+
+**Exercise 2:** Compare institutional trust (`confinan`, `conjudge`, `confed`) across education groups. Create a grouped bar chart where education is binned into three groups (less than high school, high school diploma, college or more) and each bar shows the proportion reporting "a great deal" of confidence in each institution.
+
+*Hint:* Use `mutate(educ_group = case_when(...))` to create the education bins, then filter to `trust_level == 3` (a great deal), compute proportions by group, and use `geom_col(position = "dodge")`.
+
+---
+
+**Exercise 3:** Replicate the happiness trend analysis from Section 6 but stratify by race. Use `facet_wrap(~ race)` or use color to distinguish racial groups. Are trends parallel across groups? Do different groups show divergence in particular historical periods? How do you interpret any differences you find?
+
+*Hint:* Filter to respondents with valid values on both `happy` and `race`. Be cautious about the GSS racial categories, which change over time and may not adequately capture the full diversity of the U.S. population.
+
+---
+
+**Exercise 4:** Is the big data era a "paradigm shift" in the sense Kuhn intended — a fundamental reorganization of the scientific community's assumptions, methods, and exemplars — or is it better understood as "normal science," an accumulation of findings within an existing positivist framework? Use Lazer et al. (2020) to support your position. Your response should engage seriously with at least one counter-argument.
+
+*Hint:* Kuhn's criteria for a paradigm shift include: (1) the emergence of anomalies that the existing paradigm cannot accommodate; (2) a period of crisis; (3) the emergence of a new paradigm that resolves the anomalies but is incommensurable with the old. Do digital data types represent anomalies that are genuinely incommensurable with survey-based social science?
+
+---
+
+**Exercise 5:** Design a CSS study on political polarization among college-educated voters. Your design must specify: (a) the data type (digital trace, survey, admin, text, or combination), (b) the primary computational method, (c) the epistemological tradition the design most closely aligns with, (d) at least three ethical risks and your proposed mitigations, and (e) what the study cannot tell us — its structural limitations.
+
+*Hint:* "Political polarization" is not a single concept. Distinguish affective polarization (dislike of the outgroup) from ideological polarization (distance between policy positions). Your choice of definition should drive your data and method choices.
+
+---
+
+# Further Reading
+
+The following works are essential for this module:
+
+- **Lazer et al. (2009)** — "Computational Social Science." *Science* 323(5915), 721–723. [https://doi.org/10.1126/science.1167742](https://doi.org/10.1126/science.1167742)
+- **Lazer et al. (2020)** — "Computational Social Science: Obstacles and Opportunities." *Science* 369(6507), 1060–1062. [https://doi.org/10.1126/science.aaz8170](https://doi.org/10.1126/science.aaz8170)
+- **Edelmann et al. (2020)** — "Computational Social Science and Sociology." *Annual Review of Sociology* 46, 61–81. [https://doi.org/10.1146/annurev-soc-121919-054621](https://doi.org/10.1146/annurev-soc-121919-054621)
+- **Salganik (2018)** — *Bit by Bit: Social Research in the Digital Age.* Princeton University Press. Free online: [https://www.bitbybitbook.com/](https://www.bitbybitbook.com/)
+- **Salganik et al. (2006)** — "Experimental Study of Inequality and Unpredictability in an Artificial Cultural Market." *Science* 311(5762), 854–856. [https://doi.org/10.1126/science.1121403](https://doi.org/10.1126/science.1121403)
+- **Molina & Garip (2019)** — "Machine Learning for Sociology." *Annual Review of Sociology* 45, 27–45. [https://doi.org/10.1146/annurev-soc-073117-041145](https://doi.org/10.1146/annurev-soc-073117-041145)
+- **SICSS** — Summer Institutes in Computational Social Science: [https://sicss.io/](https://sicss.io/)
+- **Wasserstein et al. (2019)** — "Moving to a World Beyond 'p < 0.05'." *The American Statistician* 73(S1), 1–19. [https://doi.org/10.1080/00031305.2019.1583913](https://doi.org/10.1080/00031305.2019.1583913)
+
+---
+
+# Session Information
+
+```{r session-info}
+sessionInfo()
+```

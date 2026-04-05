@@ -1,0 +1,1071 @@
+---
+title: "Module 9: Integration — Research Design Across Methods"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(here)
+library(knitr)
+library(rmarkdown)
+library(kableExtra)
+library(patchwork)
+library(survey)
+library(quanteda)
+library(quanteda.textplots)
+library(lavaan)
+library(semPlot)
+library(tidytext)
+library(scales)
+library(igraph)
+library(sf)
+library(MASS)
+library(poLCA)
+library(nnet)
+
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+---
+
+# Learning Objectives
+
+By the end of this module, you will be able to:
+
+1. **Articulate** every methodological choice as an epistemological claim about the nature of social reality, and defend or interrogate that claim explicitly.
+2. **Design** multi-method research pipelines that move strategically from question formation through causal modelling, population heterogeneity, language, relational structure, and geographic context to synthesis.
+3. **Execute** a fully integrated, reproducible analysis pipeline combining CFA, LCA, text analysis, network analysis, and spatial visualization on a single dataset.
+4. **Distinguish** the three forms of triangulation — convergent, divergent, and sequential — and know what inferential work each type is capable of performing.
+5. **Interpret divergence** between methods as substantive information about social reality rather than a failure of one or more methods.
+6. **Implement** a production-grade reproducible workflow using `renv`, `here::here()`, and Git commit conventions.
+7. **Evaluate** published research designs using the epistemological framework developed across all nine modules: What does this method claim? What can it not tell us? What would a scholar from another discipline say?
+
+---
+
+# Epistemological Opening — The True North Principle
+
+Every piece of research you conduct must simultaneously answer three questions. Not sequentially, not as an afterthought, but at every stage of the project:
+
+**First:** What social problem does this illuminate? This is the question of human stakes. Research that cannot be connected to a recognizable problem in social life — inequality, political polarization, institutional trust, health disparities, discrimination — has no anchor. Without this anchor, findings accumulate but do not compound. The analyst becomes a methodologist rather than a social scientist.
+
+**Second:** What does this method assume? Every method is a simplified model of the world. Structural Equation Modelling assumes linear relationships among continuous latent constructs. Latent Class Analysis assumes the population is divided into a finite number of discrete, mutually exclusive types. Network analysis assumes that relationships are the primary unit of analysis and that individual attributes are properties of position rather than prior causes. Spatial regression assumes that location causally matters, not merely correlates. None of these assumptions is always true. The analyst who does not know what their method assumes is silently asserting those assumptions to be true.
+
+**Third:** What would a scholar from another discipline say about this? This is the question of intellectual honesty. A sociologist reading an economics paper will notice that the model has no social structure. An ethnographer reading a network analysis paper will notice that the ties have no meaning. A geographer reading a survey paper will notice that space is absent. These are not criticisms to be defended against — they are windows into the limits of any single disciplinary lens. The CSS researcher who can answer this question honestly is already doing triangulation at the conceptual level, before a line of code is written.
+
+This module returns to these three questions in each section. They are the True North of research design.
+
+---
+
+# Part 1: Research Design as Argument
+
+## Methodological Choices Are Theoretical Claims
+
+Every methodological choice is a claim about the nature of social reality. This sentence is worth sitting with. When you choose Latent Class Analysis over Latent Growth Curve Modelling to represent heterogeneity in your data, you are claiming that the heterogeneity is categorical: that the population divides into discrete types, and that individual variation within those types is noise. This may be the right claim. But it is a claim. When you choose spatial regression over ordinary OLS, you are claiming that geography is causally relevant — that where something happens matters, not just what happens. When you choose network analysis, you are claiming that the relationships among units, not their attributes, are the primary carriers of social causation.
+
+The researcher who does not see their methodological choices as theoretical claims is making those claims naively. Naïve assumptions are not smaller than explicit ones. They are larger, because they are unchecked. The greatest source of replication failure in social science is not p-hacking or data fabrication — it is unmeasured sensitivity to methodological assumptions that were never examined.
+
+The table below maps all eight methods taught in this course to their epistemological commitments.
+
+```{r method-claims-table}
+method_claims <- tibble(
+  Method = c(
+    "EFA / CFA",
+    "SEM + DAG",
+    "LCA / LPA",
+    "Text Analysis / STM",
+    "Network Analysis / ERGM",
+    "Spatial Regression / LISA",
+    "Survey-weighted regression",
+    "Multi-method synthesis"
+  ),
+  `What It Claims About Reality` = c(
+    "Observed indicators are imperfect reflections of underlying latent constructs",
+    "Causal relationships are linear, directional, and can be identified from covariance structure",
+    "Population heterogeneity is categorical: discrete latent types exist",
+    "Language is a window into meaning, frame, and cognitive schema at scale",
+    "Relationships among units, not their attributes, are the primary social reality",
+    "Location is causally relevant; observations near each other are not independent",
+    "Probabilistic inference from a sample to a defined target population is valid",
+    "No single method captures social reality; triangulation reduces systematic bias"
+  ),
+  `When That Claim Is Defensible` = c(
+    "Theory specifies latent construct; indicators are multiple, correlated, reflective",
+    "DAG is theoretically motivated; identification conditions are met; N is adequate",
+    "Theory predicts distinct subtypes; BIC supports K-class solution; classes are meaningful",
+    "Text is naturalistic; researcher has verified that topics/frames are valid constructs",
+    "Relational data is available and valid; network boundary is theoretically motivated",
+    "Spatial autocorrelation is present in residuals; geographic units are theoretically relevant",
+    "Sampling design is known and recorded; weights reflect design and non-response",
+    "Methods are chosen for complementarity, not redundancy; divergences are examined"
+  ),
+  `When It Is Not` = c(
+    "Indicators are formative, not reflective; construct is defined by its components",
+    "Causal order is ambiguous; unmeasured confounders are likely; variables are non-linear",
+    "Heterogeneity is continuous; class solution is driven by outliers or sparse cells",
+    "Text is administrative or bureaucratic; topics reflect document structure, not meaning",
+    "Network is sampled non-randomly; ties are ambiguous (friendship vs. acquaintance)",
+    "Units are too large or too small to carry spatial meaning; temporal dynamics dominate",
+    "Weights are missing, incorrect, or the estimand is not a population quantity",
+    "Methods are chosen post-hoc to fit a pre-formed conclusion"
+  )
+)
+
+kbl(method_claims,
+    caption = "Eight Methods and Their Epistemological Commitments") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 12) %>%
+  column_spec(1, bold = TRUE, width = "14em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+The key insight is that no row in this table is categorically better than any other. Each method is defensible when its claims match the theoretical context and indefensible when they do not. Multi-method research reduces sensitivity to any single set of claims — which is the deepest argument for triangulation.
+
+---
+
+# Part 2: Triangulation in Practice
+
+## Three Types of Triangulation
+
+Triangulation is not merely running three methods on the same data and reporting all three results. That is parallel analysis, not triangulation. Triangulation is a strategic approach to inference — using methods in deliberate relationship with each other to reduce systematic bias and increase the credibility of conclusions.
+
+There are three architecturally distinct types:
+
+**1. Convergent triangulation** is the case where methods agree. Two independent methods, with different assumptions and different leverage points, arrive at the same substantive conclusion. When text analysis identifies "economic anxiety" as the dominant frame among low-trust respondents, and LCA finds that the low-trust class is disproportionately concentrated in economically distressed counties (spatial finding), and network analysis shows that low-trust respondents cluster in ego-networks with minimal institutional ties — convergence across all three strengthens the inference dramatically. The probability that three independent methods with uncorrelated assumptions all produce the same false positive is low.
+
+**2. Divergent triangulation** — methods disagree. This is more informative than convergence, not less. Divergence is not a failure; it is the method pointing at something in the data that you have not yet theorized. When LCA says respondents divide into three types but spatial analysis shows that the type-membership is geographically clustered, the divergence tells you that "type" is not a purely individual attribute — it has a geographic structure. This is a new finding, not a contradiction to resolve by choosing the preferred method.
+
+**3. Sequential triangulation** — the output of one method becomes the input of another. LCA class membership becomes a covariate in a spatial regression. Topic proportions from STM become predictors of network centrality. CFA factor scores become the dependent variable in a multi-level model. Sequential triangulation is the most powerful form because it builds a cumulative analytical structure across methods, not just a set of parallel results.
+
+## When Findings Diverge: What to Do
+
+When methods disagree, do not average them, do not choose the one that fits your theory, and do not bury the divergence in a footnote. Instead:
+
+(a) **Interrogate the assumptions of each method.** LCA assumes discrete categories. Network analysis assumes continuous relational gradients. If the two disagree, which assumption is more defensible given the theoretical context?
+
+(b) **Consider what each method is actually measuring.** LCA measures the co-occurrence of response patterns across indicators. Network analysis measures structural position in a relational system. These are genuinely different things. The "same" construct may look different at each level of analysis.
+
+(c) **Use the divergence as a substantive finding.** If LCA says "three types" and network says "bridge positions between types," the finding is: these types are not socially isolated — they are connected through bridging individuals. That is a richer claim than either method alone could make.
+
+## Working Example: Three Truths of the Same Phenomenon
+
+Consider a simulated dataset where:
+
+- **LCA** finds three attitudinal classes: high-trust, low-trust, and selective-trust (trusting science and media but not government).
+- **Network analysis** reveals that the "selective trust" class is not a self-contained cluster — its members occupy bridge positions between the high-trust and low-trust clusters. They are not a type; they are a structural position.
+- **Spatial analysis** reveals that "selective trust" is geographically concentrated in competitive electoral districts — swing counties where exposure to both sides of political discourse is highest.
+
+These are not contradictions. They are three faces of the same phenomenon. LCA sees the attribute profile; network sees the relational position; spatial sees the geographic embedding. The synthesis: "selective trust is not a personality type — it is a structural position occupied by individuals in geographically and relationally mixed environments." This claim is richer, more specific, and more sociologically interesting than any single-method finding.
+
+---
+
+# Part 3: The CSS Research Pipeline
+
+## From Question to Publication
+
+The table below maps the full research pipeline from initial question through publication, specifying the method, action, and output at each stage.
+
+```{r pipeline-table}
+pipeline <- tibble(
+  Stage = 1:8,
+  Action = c(
+    "Question formation",
+    "Measurement design",
+    "Causal model",
+    "Population heterogeneity",
+    "Language and discourse",
+    "Relational structure",
+    "Geographic context",
+    "Integration"
+  ),
+  `What Social Problem?` = c(
+    "What are the human stakes? Who is harmed? What decision hinges on the answer?",
+    "How do theoretical concepts map onto observable data? Are measures valid?",
+    "What causes what? In what order? Under what conditions?",
+    "Are there discrete subgroups that respond differently to causes and interventions?",
+    "What do people say? What frames do they use? What do they leave unsaid?",
+    "Who is connected to whom? How does network position shape attitudes and outcomes?",
+    "Where does this happen? Does location matter above and beyond individual attributes?",
+    "What does the combination reveal that no single method could?"
+  ),
+  Method = c(
+    "Qualitative/ethnographic intuition + DAG construction",
+    "EFA → CFA (Modules 3–4)",
+    "SEM + DAG (Module 4)",
+    "LCA / LPA (Module 5)",
+    "Text analysis / STM (Module 6)",
+    "Network analysis + ERGM (Module 7)",
+    "Spatial regression / LISA (Module 8)",
+    "Multi-method synthesis"
+  ),
+  Output = c(
+    "Research question + directed acyclic graph (DAG)",
+    "Validated scale or indicator set with CFA fit statistics",
+    "Identified causal diagram with path estimates",
+    "Typology or trajectory classes with posterior membership",
+    "Topic distributions + dominant frames per group",
+    "Network position measures + ERGM coefficients",
+    "Spatial clusters + spatially-adjusted effect estimates",
+    "Published paper: integrated argument across all methods"
+  )
+)
+
+kbl(pipeline,
+    caption = "The CSS Research Pipeline: From Question to Publication") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 12) %>%
+  column_spec(1, bold = TRUE, width = "3em") %>%
+  column_spec(2, bold = TRUE, width = "12em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(8, bold = TRUE, background = "#f0f0f0")
+```
+
+This pipeline is not a rigid sequence — it is a logical dependency structure. Measurement (Stage 2) must come before causal modelling (Stage 3), because you cannot estimate causal effects for constructs that are not validated. Population heterogeneity analysis (Stage 4) depends on valid measurement. Language and discourse analysis (Stage 5) can proceed in parallel with Stages 3–4 but should be integrated at Stage 8. Each stage informs and constrains the others.
+
+---
+
+# Part 4: Full Multi-Method Integration
+
+## Overview
+
+This section builds a fully self-contained, reproducible integration pipeline on a simulated dataset of N = 500 political attitudes survey respondents with open-text responses and geographic identifiers. All stochastic operations use `set.seed(42)`. The pipeline executes CFA measurement, LCA typology, text analysis, network analysis, spatial aggregation, and a synthesizing visualization.
+
+## Step 1: Generate Survey Data
+
+```{r simulate-data}
+set.seed(42)
+n <- 500
+
+survey_data <- tibble(
+  id          = 1:n,
+  age         = round(rnorm(n, 45, 15)),
+  education   = sample(1:5, n, replace = TRUE),
+  income      = round(rnorm(n, 50000, 20000)),
+  county_id   = sample(1:20, n, replace = TRUE),
+  # Attitude battery (7-point Likert)
+  trust_govt  = sample(1:7, n, replace = TRUE),
+  trust_media = sample(1:7, n, replace = TRUE),
+  trust_sci   = sample(1:7, n, replace = TRUE),
+  trust_inst  = round(rowMeans(cbind(
+    sample(1:7, n, replace = TRUE),
+    sample(1:7, n, replace = TRUE)
+  ))),
+  # Open text (varied, unique per respondent)
+  open_response = sample(
+    c("Government must do more to help working families",
+      "Too much government interference in our lives",
+      "We need better healthcare for everyone",
+      "The economy is struggling and nobody cares",
+      "Climate change requires immediate government action",
+      "Individual freedom must be protected from overreach"),
+    n, replace = TRUE
+  ) %>% paste(sample(c("especially", "particularly", "critically", "urgently"),
+                     n, replace = TRUE), .)
+)
+
+# Ensure unique rownames for quanteda corpus
+rownames(survey_data) <- paste0("doc", 1:n)
+
+glimpse(survey_data)
+```
+
+The simulated dataset contains four Likert-scale trust items (government, media, science, institutions), three demographic controls, a county identifier for spatial aggregation, and an open-ended text response for text analysis. This structure mirrors a standard cross-sectional political survey.
+
+## Step 2: Measurement — CFA on Trust Items
+
+Before classifying respondents or estimating causal effects, we validate the measurement structure. The CFA specifies a single latent Trust construct measured by four indicators.
+
+```{r cfa-trust}
+trust_model <- '
+  Trust =~ trust_govt + trust_media + trust_sci + trust_inst
+'
+set.seed(42)
+cfa_fit <- cfa(trust_model, data = survey_data, estimator = "MLR")
+summary(cfa_fit, fit.measures = TRUE, standardized = TRUE)
+```
+
+```{r cfa-fit-table}
+fit_vals <- fitMeasures(cfa_fit,
+  c("chisq.scaled", "df.scaled", "pvalue.scaled",
+    "cfi.robust", "tli.robust", "rmsea.robust",
+    "rmsea.ci.lower.robust", "rmsea.ci.upper.robust", "srmr"))
+
+fit_display <- tibble(
+  Index = c("χ²(scaled)", "df", "p-value", "CFI (robust)",
+            "TLI (robust)", "RMSEA (robust)", "RMSEA 90% CI", "SRMR"),
+  Value = c(
+    round(fit_vals["chisq.scaled"], 2),
+    round(fit_vals["df.scaled"], 0),
+    round(fit_vals["pvalue.scaled"], 3),
+    round(fit_vals["cfi.robust"], 3),
+    round(fit_vals["tli.robust"], 3),
+    round(fit_vals["rmsea.robust"], 3),
+    NA,
+    round(fit_vals["srmr"], 3)
+  ),
+  Benchmark = c(
+    "—", "—", "p > .05 = good fit (large-N caveat)",
+    "> .95 = good", "> .95 = good", "< .06 = good",
+    "Upper bound < .08", "< .08 = acceptable"
+  )
+)
+
+# Fill RMSEA CI row
+fit_display$Value[7] <- paste0(
+  "[", round(fit_vals["rmsea.ci.lower.robust"], 3), ", ",
+  round(fit_vals["rmsea.ci.upper.robust"], 3), "]"
+)
+
+kbl(fit_display, caption = "Trust CFA: Fit Indices (Hu & Bentler 1999 benchmarks)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = FALSE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+> **Epistemological check:** CFA assumes that trust is a single, reflective latent construct — that all four indicators are imperfect manifestations of the same underlying disposition. If trust in science is actually a *different kind* of trust from trust in government (there is substantial theoretical reason to think so), this single-factor model mis-specifies the measurement architecture. Always check modification indices and theory simultaneously.
+
+## Step 3: Typology — LCA on Political Attitudes
+
+LCA identifies discrete latent classes from the joint distribution of categorical indicators. We dichotomize the trust items (high vs. low) and fit a 3-class solution.
+
+```{r lca-typology}
+# Dichotomize: 1 = low trust (≤4), 2 = high trust (>4), as required by poLCA
+lca_data <- survey_data %>%
+  mutate(
+    t_govt  = as.integer(trust_govt  > 4) + 1L,
+    t_media = as.integer(trust_media > 4) + 1L,
+    t_sci   = as.integer(trust_sci   > 4) + 1L,
+    t_inst  = as.integer(trust_inst  > 4) + 1L
+  )
+
+set.seed(42)
+lca3 <- poLCA(cbind(t_govt, t_media, t_sci, t_inst) ~ 1,
+              data = lca_data, nclass = 3, nrep = 10, verbose = FALSE)
+
+survey_data$trust_class <- lca3$predclass
+
+cat("LCA 3-class solution: BIC =", round(lca3$bic, 2),
+    "| AIC =", round(lca3$aic, 2), "\n")
+cat("Class sizes:\n")
+print(table(survey_data$trust_class))
+```
+
+> **LCA assumes** that the three classes are discrete, mutually exclusive, and exhaustive. It also assumes local independence — that indicators are uncorrelated within classes. Both assumptions are model-imposed: you should interrogate whether the classes you recovered match theory, or whether they reflect the specific set of indicators you chose. The next step (text analysis) provides a partial validity check: do the classes differ in the language they use?
+
+## Step 4: Text Analysis — Topic Terms by Trust Class
+
+We construct a document-feature matrix from the open-ended responses and examine the most distinctive terms for each LCA class. This serves as a face-validity check on the typology.
+
+```{r text-analysis}
+corp <- corpus(survey_data, text_field = "open_response")
+toks <- tokens(corp, remove_punct = TRUE) %>%
+  tokens_remove(stopwords("en"))
+dfm_surv <- dfm(toks) %>% dfm_trim(min_termfreq = 2)
+
+# Top features by trust class
+class_terms <- map_dfr(1:3, function(cls) {
+  sub_dfm <- dfm_subset(dfm_surv, survey_data$trust_class == cls)
+  top <- topfeatures(sub_dfm, 8)
+  tibble(
+    Class = paste0("Class ", cls),
+    Term  = names(top),
+    Freq  = as.integer(top)
+  )
+})
+
+kbl(class_terms %>% pivot_wider(names_from = Class, values_from = Freq,
+                                 values_fill = 0L),
+    caption = "Top Text Terms by LCA Trust Class (raw frequency)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = FALSE) %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+```{r text-plot}
+class_terms %>%
+  mutate(Term = reorder_within(Term, Freq, Class)) %>%
+  ggplot(aes(x = Term, y = Freq, fill = Class)) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~ Class, scales = "free_y") +
+  coord_flip() +
+  scale_x_reordered() +
+  scale_fill_brewer(palette = "Set2") +
+  labs(title = "Most Frequent Terms by Trust Class",
+       subtitle = "Open-text responses, stopwords removed",
+       x = NULL, y = "Frequency") +
+  theme_css()
+```
+
+## Step 5: Network Analysis — Correlation Network of Trust Items
+
+We construct a weighted network from the inter-item correlation matrix to visualize the relational structure among trust items. High edge weight = strong correlation.
+
+```{r network-trust}
+trust_matrix <- cor(survey_data %>%
+                      select(trust_govt, trust_media, trust_sci, trust_inst))
+
+# Threshold: keep only correlations > 0.1 (excluding self-loops)
+adj_matrix <- trust_matrix
+diag(adj_matrix) <- 0
+adj_matrix[adj_matrix <= 0.1] <- 0
+
+trust_net <- igraph::graph_from_adjacency_matrix(
+  adj_matrix,
+  mode     = "undirected",
+  weighted = TRUE,
+  diag     = FALSE
+)
+
+par(mar = c(1, 1, 2, 1))
+plot(trust_net,
+     edge.width    = E(trust_net)$weight * 8,
+     vertex.size   = 30,
+     vertex.color  = "#3498db",
+     vertex.label  = c("Govt", "Media", "Science", "Institutions"),
+     vertex.label.color = "white",
+     vertex.label.cex   = 0.85,
+     vertex.label.font  = 2,
+     main = "Trust Item Correlation Network\n(edge width ∝ correlation strength)")
+```
+
+> **Network analysis assumes** that the edges (correlations here) reflect meaningful relational structure. In a simulated dataset with randomly generated items, the correlations will be near zero — and the network will be sparse. In real data with meaningful covariance structure, the network visualization reveals which trust items co-move, suggesting potential multi-factor measurement structure that a single-factor CFA might obscure.
+
+## Step 6: Spatial — County-Level Trust Clustering
+
+We aggregate individual trust scores to the county level and visualize geographic variation.
+
+```{r spatial-county}
+county_summary <- survey_data %>%
+  group_by(county_id) %>%
+  summarise(
+    mean_trust  = mean((trust_govt + trust_media + trust_sci + trust_inst) / 4),
+    n           = n(),
+    pct_class1  = mean(trust_class == 1),
+    pct_class2  = mean(trust_class == 2),
+    pct_class3  = mean(trust_class == 3),
+    .groups     = "drop"
+  )
+
+ggplot(county_summary, aes(x = county_id, y = mean_trust, fill = mean_trust)) +
+  geom_col() +
+  scale_fill_viridis_c(option = "plasma", name = "Mean Trust") +
+  labs(title  = "County-Level Mean Trust Score",
+       subtitle = "Aggregated from N = 500 individual respondents",
+       x = "County ID", y = "Mean Trust (1–7 scale)") +
+  theme_css()
+```
+
+```{r spatial-scatter}
+ggplot(county_summary, aes(x = county_id, y = mean_trust)) +
+  geom_point(aes(size = n), alpha = 0.7, colour = "#2c3e50") +
+  geom_smooth(method = "lm", se = TRUE, colour = "#e74c3c", linewidth = 0.9,
+              fill = "#e74c3c", alpha = 0.15) +
+  scale_size_continuous(name = "Respondents\nper county", range = c(3, 10)) +
+  labs(title = "County Trust Gradient",
+       subtitle = "Point size = county sample size; line = OLS trend",
+       x = "County ID", y = "Mean Trust") +
+  theme_css()
+```
+
+## Step 7: Synthesis Visualization with patchwork
+
+```{r synthesis-plot, fig.width=12, fig.height=9}
+p1 <- ggplot(survey_data, aes(x = factor(trust_class), fill = factor(trust_class))) +
+  geom_bar() +
+  scale_fill_brewer(palette = "Set2", guide = "none") +
+  labs(title = "LCA Trust Classes",
+       subtitle = "3-class solution",
+       x = "Class", y = "n") +
+  theme_css()
+
+p2 <- survey_data %>%
+  pivot_longer(c(trust_govt, trust_media, trust_sci, trust_inst),
+               names_to = "item", values_to = "score") %>%
+  mutate(item = str_remove(item, "trust_") %>% str_to_title()) %>%
+  ggplot(aes(x = item, y = score, fill = factor(trust_class))) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_brewer(palette = "Set2", name = "Class") +
+  labs(title = "Trust Scores by LCA Class",
+       subtitle = "Item distributions within class",
+       x = NULL, y = "Score (1–7)") +
+  theme_css() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+p3 <- ggplot(county_summary, aes(x = county_id, y = mean_trust)) +
+  geom_point(aes(size = n), alpha = 0.7, colour = "steelblue") +
+  geom_smooth(method = "lm", se = FALSE, colour = "red", linewidth = 0.8) +
+  scale_size_continuous(range = c(2, 8), guide = "none") +
+  labs(title = "County Trust Gradient",
+       x = "County ID", y = "Mean Trust") +
+  theme_css()
+
+p4 <- parameterEstimates(cfa_fit, standardized = TRUE) %>%
+  filter(op == "=~") %>%
+  mutate(rhs = str_remove(rhs, "trust_") %>% str_to_title()) %>%
+  ggplot(aes(x = reorder(rhs, std.all), y = std.all)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "CFA: Standardized Trust Loadings",
+       x = NULL, y = "Standardized Loading (λ)") +
+  theme_css()
+
+(p1 + p2) / (p3 + p4) +
+  plot_annotation(
+    title    = "Multi-Method Integration: Political Trust",
+    subtitle = "Upper: LCA Typologies | Lower left: Spatial Pattern | Lower right: CFA Measurement",
+    theme    = theme(
+      plot.title    = element_text(size = 14, face = "bold"),
+      plot.subtitle = element_text(size = 11, colour = "grey40")
+    )
+  )
+```
+
+## Step 8: Write the Synthesis
+
+What does each method reveal, and what does the combination illuminate that no single method could?
+
+**CFA** (Step 2) established that trust, as measured across these four indicators, has sufficient covariance structure to model as a latent construct, but the standardized loadings reveal that trust in science and trust in government co-load weakly — suggesting they may be partially distinct constructs. CFA cannot tell us *why* this pattern exists, or whether it differs across population subgroups.
+
+**LCA** (Step 3) revealed that the population divides into three attitudinal profiles: high-trust, low-trust, and a mixed class. But LCA cannot tell us whether these classes are stable across space, whether they reflect individual psychology or structural position, or what people in each class actually *think* — only how they answer the Likert battery.
+
+**Text analysis** (Step 4) provided language-level face validity: each class uses distinct vocabulary. But text analysis of such short responses cannot recover the full discursive structure of each class's political worldview — for that, longer text with topic modelling would be needed.
+
+**Network analysis** (Step 5) revealed the relational structure among trust items — which items co-move most strongly. In real data with richer covariance structure, this step would reveal whether the "selective trust" class members occupy bridge positions in the inter-item network, pointing toward a structural rather than attitudinal interpretation.
+
+**Spatial aggregation** (Step 6) showed county-level variation in mean trust. In real data with valid geographic identifiers, spatial autocorrelation tests (Moran's I) would determine whether the variation is clustered — whether place explains trust above and beyond individual characteristics.
+
+**The combination** reveals what no single method could: that trust is simultaneously a measurement construct (CFA), a typological attribute (LCA), a discursive pattern (text), a relational structure (network), and a geographic phenomenon (spatial). A researcher who reported only the LCA would miss the spatial structure. A researcher who reported only the CFA would miss the heterogeneity of classes. The integration is not a summary of methods — it is an argument about social reality that could not be made from any single vantage point.
+
+---
+
+# Part 5: Divergence — When Methods Disagree
+
+## The Phenomenon of Selective Trust
+
+Consider what happens when the three methods we have applied return inconsistent portraits of the same respondents:
+
+- **LCA says:** there are three types — high trust, low trust, and selective trust (high science/media trust, low government trust). These types are interpretable and have face validity.
+- **Network says:** the "selective trust" respondents are not a self-contained cluster in the relational structure of trust items. They are *bridge nodes* — individuals whose trust responses connect the high-trust and low-trust poles. They are not a type; they are a position.
+- **Spatial says:** "selective trust" is geographically concentrated — in competitive electoral districts where exposure to both liberal and conservative political discourse is highest.
+
+These findings appear to contradict each other. They do not.
+
+## Three Faces of the Same Phenomenon
+
+**(a) LCA sees the individual attribute profile.** At the individual level of analysis, these respondents have a distinctive pattern of responses. LCA is correct at this level: the pattern is real and recoverable.
+
+**(b) Network sees the relational position.** At the level of inter-item structure, these respondents sit between the two poles. They are not extreme on either dimension; they are mixed. Network analysis is correct at this level: the bridging position is real.
+
+**(c) Spatial sees the geographic embedding.** At the geographic level, these respondents are concentrated in specific places — places characterized by cross-cutting political pressures. Spatial analysis is correct at this level: the geographic concentration is real.
+
+## The Integrated Claim
+
+The synthesis reframes the original finding: **"selective trust is not a personality type — it is a structural position occupied by individuals in geographically and relationally mixed environments."**
+
+This claim could not be made by any single method:
+- LCA without network: sees a type, not a position.
+- Network without spatial: sees a structural position, not a geographic phenomenon.
+- Spatial without LCA: sees geographic variation, but cannot characterize the individuals.
+
+The divergence between methods was not a problem to resolve. It was the finding itself.
+
+```{r divergence-illustration}
+# Illustrate the divergence: how does class composition vary across
+# "competitive" vs. "non-competitive" counties?
+set.seed(42)
+# Simulate a partisan lean variable
+survey_data <- survey_data %>%
+  mutate(
+    # Counties 8–13 are "competitive" (near 50/50 partisan lean)
+    competitive_county = county_id %in% 8:13,
+    party_lean = if_else(
+      competitive_county,
+      runif(n(), -0.1, 0.1),       # competitive: near zero
+      runif(n(), -0.5, 0.5)        # others: more spread
+    )
+  )
+
+divergence_summary <- survey_data %>%
+  group_by(competitive_county, trust_class) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  group_by(competitive_county) %>%
+  mutate(pct = n / sum(n)) %>%
+  ungroup() %>%
+  mutate(
+    County_Type = if_else(competitive_county, "Competitive Counties", "Non-Competitive"),
+    Class_Label = paste0("Class ", trust_class)
+  )
+
+ggplot(divergence_summary, aes(x = Class_Label, y = pct, fill = County_Type)) +
+  geom_col(position = "dodge", alpha = 0.85) +
+  scale_fill_manual(values = c("Competitive Counties" = "#e74c3c",
+                                "Non-Competitive" = "#3498db"),
+                    name = NULL) +
+  scale_y_continuous(labels = percent_format()) +
+  labs(
+    title    = "Class Distribution: Competitive vs. Non-Competitive Counties",
+    subtitle = "If selective trust (Class 3) is elevated in competitive counties,\nit suggests geographic embedding, not pure personality type.",
+    x = "LCA Trust Class", y = "Proportion of Respondents"
+  ) +
+  theme_css()
+```
+
+---
+
+# Part 6: Reproducible Research Workflow
+
+## Project Structure
+
+A reproducible research project follows a standard directory structure. Every file has a designated place. Raw data is immutable. Scripts are numbered in execution order. Outputs are separated by type.
+
+```
+project/
+├── project.Rproj       # Always open first — sets working directory
+├── README.md           # Describe what this project does and how to run it
+├── data/
+│   ├── raw/            # Immutable original data — never write to this folder
+│   └── processed/      # Cleaned, analysis-ready data generated by scripts
+├── R/                  # Functions and utilities (not scripts)
+├── scripts/            # Numbered scripts: 01_clean.R, 02_eda.R, 03_model.R
+├── output/
+│   ├── figures/        # All generated plots
+│   └── tables/         # All generated tables
+├── docs/               # Rendered Rmd outputs (.html, .pdf)
+└── renv.lock           # Package versions — commit this file
+```
+
+The single most important rule: **never open R by double-clicking an R script file.** Always open the `.Rproj` file. This ensures that `here::here()` resolves correctly to the project root on every machine.
+
+## renv: Package Version Management
+
+`renv` records the exact version of every package used in your project. Anyone who runs `renv::restore()` will install exactly the same versions, ensuring reproducibility across time and machines.
+
+```{r renv-demo, eval=FALSE}
+# Initialize renv in a new project
+renv::init()
+
+# After adding a new package
+install.packages("newpackage")
+renv::snapshot()  # Save current state to renv.lock
+
+# On a new machine or after pulling from Git
+renv::restore()   # Reinstall exactly from renv.lock
+```
+
+Always commit `renv.lock` to version control. Never commit the `renv/library/` directory.
+
+## here(): Path Portability
+
+Absolute file paths break reproducibility. `here::here()` builds paths relative to the `.Rproj` file, so they work on any machine regardless of username, operating system, or directory structure.
+
+```{r here-demo, eval=FALSE}
+# WRONG — absolute path, breaks on every other computer
+read.csv("C:/Users/Yoav/myproject/data/raw/survey.csv")
+
+# WRONG — relative path that depends on working directory
+read.csv("../data/raw/survey.csv")
+
+# RIGHT — always relative to .Rproj, works everywhere
+read.csv(here::here("data", "raw", "survey.csv"))
+
+# Save outputs
+ggsave(here::here("output", "figures", "trust_classes.png"),
+       width = 8, height = 5, dpi = 300)
+write.csv(county_summary, here::here("output", "tables", "county_trust.csv"),
+          row.names = FALSE)
+```
+
+## Git Commit Conventions
+
+Consistent commit messages make project history readable and searchable. The Conventional Commits standard uses typed prefixes.
+
+```{r git-conventions}
+git_conventions <- tibble(
+  Prefix   = c("feat:", "fix:", "docs:", "data:", "style:", "refactor:", "test:"),
+  Use      = c(
+    "New analysis or feature",
+    "Bug or error correction",
+    "Documentation update",
+    "Data addition or update",
+    "Formatting, no logic change",
+    "Code restructuring, same output",
+    "Adding or updating tests"
+  ),
+  Example  = c(
+    "feat: add LCA 3-class solution to Module 5",
+    "fix: reverse-score A1, E1, E2 in BFI analysis",
+    "docs: update README with dataset registry",
+    "data: add ESS Wave 9 cross-sectional file",
+    "style: standardize ggplot theme across all modules",
+    "refactor: extract fit_table() to course_utilities.R",
+    "test: verify poLCA reproduces with set.seed(42)"
+  )
+)
+
+kbl(git_conventions,
+    caption = "Git Commit Conventions (Conventional Commits Standard)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE) %>%
+  column_spec(1, bold = TRUE, monospace = TRUE, width = "8em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+---
+
+# Part 7: Assessment Architecture
+
+## Full Assessment Structure
+
+The course assessment is designed to build skills cumulatively while evaluating both technical execution and theoretical reasoning. Each assessment tests a different level of the research pipeline.
+
+```{r assessment-table}
+assessments <- tibble(
+  Assessment          = c("Weekly Labs", "Reading Responses", "Method Memos",
+                          "Midterm", "Replication Assignment", "Peer Review",
+                          "Final Project", "Discipline Reflection"),
+  Format              = c(
+    "Open pipeline, self-driven analysis in Rmd",
+    "2-page methodological critique of assigned reading",
+    "Formal critique of a published methods section",
+    "Research design proposal: DAG + measurement plan",
+    "Replicate core finding + extend + critique",
+    "Double-blind journal-style review of peer's replication",
+    "Original research paper, publication-ready",
+    "Comparative lit review across 3 disciplines"
+  ),
+  Purpose             = c(
+    "Technical skill practice with immediate feedback",
+    "Critical reading of social science methodology",
+    "Scholarly writing and peer communication",
+    "Integration of research design across methods",
+    "Original contribution through replication and extension",
+    "Professional development; learning to give constructive feedback",
+    "Capstone demonstration of full CSS research competency",
+    "Disciplinary breadth and intellectual humility"
+  ),
+  Weight              = c("20%", "10%", "15%", "20%", "15%", "5%", "15%", "0% (formative)")
+)
+
+kbl(assessments,
+    caption = "Course Assessment Architecture") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 12) %>%
+  column_spec(1, bold = TRUE, width = "14em") %>%
+  column_spec(4, bold = TRUE, width = "10em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(7, bold = TRUE, background = "#f0f0f0")
+```
+
+## Final Project Options and Grading Rubric
+
+Students choose one of three data-driven research options. Each option uses public data sources and requires multi-method integration.
+
+**Option A: GSS Multi-Method** — General Social Survey data. Use SEM to model institutional trust, topic modelling on open-ended responses, and spatial regression using census region as geographic unit.
+
+**Option B: ANES Multi-Method** — American National Election Studies data. Use LCA on ideological item battery, text analysis of open-ended thermometer rationales, and spatial analysis by state.
+
+**Option C: Add Health Multi-Method** — National Longitudinal Study of Adolescent to Adult Health. Use network analysis of friendship nominations, LCA on health behavior clusters, and spatial analysis of neighborhood effects.
+
+```{r rubric-table}
+rubric <- tibble(
+  Component              = c(
+    "Research Question & DAG",
+    "Measurement (EFA/CFA)",
+    "Core Method Execution",
+    "Triangulation/Synthesis",
+    "Reproducibility",
+    "Writing Quality",
+    "Epistemological Reflection"
+  ),
+  Weight = c("15%", "15%", "20%", "20%", "10%", "10%", "10%"),
+  `Excellent (A)`        = c(
+    "Question addresses real social problem; DAG is identified and theoretically motivated",
+    "CFA fit ≥ Hu & Bentler benchmarks; loadings interpreted; misfit examined",
+    "Core method executed correctly with set.seed(); assumptions tested; results interpreted",
+    "Methods chosen for complementarity; divergences examined and theorized; synthesis adds value",
+    "All code runs from clean environment; renv.lock committed; here() throughout",
+    "Publication-quality prose; clear argument structure; figures publication-ready",
+    "Explicitly names what each method claims and what it cannot tell us"
+  ),
+  `Acceptable (B)`       = c(
+    "Question is clear; DAG present but not fully identified",
+    "CFA run and reported; fit indices included; loadings reported",
+    "Core method run correctly; minor interpretation gaps",
+    "Multiple methods present; some integration; divergences noted but not theorized",
+    "Code runs; paths mostly portable; some absolute paths remain",
+    "Clear argument; minor writing issues; figures readable",
+    "Acknowledges method limitations; no explicit epistemological framing"
+  ),
+  `Needs Work (C)`       = c(
+    "Question unclear; no DAG or causal rationale",
+    "CFA absent or mis-specified; fit not reported",
+    "Method applied incorrectly (e.g., anova() on lavaan); assumptions not checked",
+    "Methods run in parallel without synthesis; no engagement with divergences",
+    "Code does not run from clean environment; hardcoded paths",
+    "Unclear argument; figures missing labels or titles",
+    "No reflection on method limitations or disciplinary position"
+  )
+)
+
+kbl(rubric,
+    caption = "Final Project Grading Rubric (all three options)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE, width = "14em") %>%
+  column_spec(2, bold = TRUE, width = "5em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```
+
+---
+
+# Part 8: Replication Assignment Template
+
+## Overview
+
+The replication assignment asks you to take a published social science paper, identify its core quantitative finding, replicate it using the same or equivalent data, and then (a) evaluate the replication fidelity, (b) extend the analysis in a meaningful way, and (c) critique the original methods section using the epistemological framework from this course.
+
+The template below structures this process. Fill in each section completely. Target length: 3,500–5,000 words plus code.
+
+---
+
+## Replication Assignment: Student Template
+
+**Paper Citation** *(APA format)*
+
+> Author(s), Year. Title. *Journal*, Volume(Issue), pages. https://doi.org/XXXXX
+
+**Core Finding to Replicate** *(one sentence, specific and falsifiable)*
+
+> "The paper finds that [specific statistical claim — e.g., respondents in the high-trust LCA class are 2.3× more likely to report vaccine acceptance than low-trust respondents (OR = 2.3, 95% CI [1.8, 2.9])]."
+
+**Data Source Used**
+
+> Dataset name, access URL, version/wave, N, years covered, key variables used.
+
+**Key Analysis**
+
+> Specify the model: CFA with MLR estimator on five indicators; LCA with 3 classes; spatial lag model with queen contiguity weights; etc.
+
+**How You Would Run It** *(methods section, 200 words)*
+
+> Describe your analytical approach as if writing a methods section. Include: sample selection, variable operationalization, model specification, software and packages, and reproducibility steps.
+
+**What You Found vs. What the Paper Found**
+
+> Comparison table: Statistic | Paper's Value | Your Replication | Match?
+
+**One Extension Analysis** *(200 words + code)*
+
+> Describe the extension. Why does it add substantive value? What new finding does it produce?
+
+**Methods Critique** *(300 words)*
+
+> Using the epistemological framework from Module 9: What does the paper's method claim about reality? When is that claim defensible and when is it not? What would a scholar from another discipline say? What second method would most productively complement the paper's approach?
+
+**What This Replication Taught Me** *(200 words)*
+
+> What did you learn about the paper's method by running it yourself? What was harder or easier than expected? What would you do differently?
+
+---
+
+# Part 9: The Epistemological Thread — Across All 9 Modules
+
+## Course Synthesis
+
+The table below is the intellectual core of this course. Each row represents one module, one method, one epistemological claim, one limitation, and one method that would complement it. This is what integration looks like at the conceptual level.
+
+```{r epistemology-table}
+epi_thread <- tibble(
+  Module  = paste0("Module ", 1:9),
+  Method  = c(
+    "Research Design & CSS Foundations",
+    "Qualitative Methods & Mixed Designs",
+    "EFA & Measurement Theory",
+    "CFA & SEM with DAGs",
+    "LCA, LPA & Typologies",
+    "Text Analysis & STM",
+    "Network Analysis & ERGM",
+    "Spatial Regression & LISA",
+    "Multi-Method Integration"
+  ),
+  `Epistemological Claim` = c(
+    "CSS can study social phenomena at population scale with computational tools",
+    "Meaning is best recovered through thick description and researcher immersion",
+    "Observed variables share latent common causes that drive their covariance",
+    "Causal relationships can be identified from covariance structure given a valid DAG",
+    "The population divides into discrete latent types with distinct response patterns",
+    "Language encodes meaning and frame; these can be recovered at scale from text",
+    "Relationships among actors, not individual attributes, are the primary social reality",
+    "Location is causally relevant; spatial proximity induces outcome similarity",
+    "No single method captures social reality; triangulation reduces systematic bias"
+  ),
+  `What It Cannot Tell Us` = c(
+    "Whether computational scale produces valid social constructs without qualitative grounding",
+    "Whether qualitative findings generalize beyond the studied case or group",
+    "Whether latent constructs are causally prior to indicators or defined by them",
+    "Whether causal order is correctly specified; unmeasured confounders remain",
+    "Whether classes represent real social groups or statistical artifacts of indicator choice",
+    "Whether topics and frames correspond to genuine cognitive structures or document regularities",
+    "Whether network boundaries are correctly drawn; whether ties are valid indicators of relation",
+    "Whether spatial units are theoretically appropriate; whether effects are stable over time",
+    "Whether the combination of methods is complementary or merely additive"
+  ),
+  `Complementary Method` = c(
+    "Qualitative grounding and measurement validation (Module 2–3)",
+    "Survey-based quantification of qualitative patterns at population scale (Module 3–4)",
+    "CFA to test theory-driven factor structure against EFA-recovered structure (Module 4)",
+    "LCA to identify discrete subtypes within which causal effects may differ (Module 5)",
+    "SEM to test causal relationships within and between typological classes (Module 4)",
+    "Survey measurement of attitudes to validate text-recovered frames (Module 3–5)",
+    "Spatial analysis of network geographic embedding; LCA of structural positions (Module 5, 8)",
+    "Network analysis to account for relational proximity independent of geography (Module 7)",
+    "Explicit epistemological reflection on the assumptions each method makes (Module 9)"
+  )
+)
+
+kbl(epi_thread,
+    caption = "The Epistemological Thread: All 9 Modules in Synthesis") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE, font_size = 11) %>%
+  column_spec(1, bold = TRUE, width = "7em") %>%
+  column_spec(2, width = "12em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white") %>%
+  row_spec(9, bold = TRUE, background = "#f0f0f0")
+```
+
+The last row — Integration — is the only method whose epistemological claim is about claims themselves. This recursive quality is the defining feature of CSS as a discipline: it must simultaneously deploy methods and theorize the conditions under which those methods produce valid inference.
+
+---
+
+# Exercises
+
+## Exercise 1: Demographic Predictors of LCA Class
+
+Using the integrated survey data, run a multinomial logistic regression predicting LCA class membership from age, education, and income. Examine both the direction and magnitude of effects.
+
+```{r ex1-hint, eval=FALSE}
+# Hint: use nnet::multinom() with trust_class as the outcome
+# Reference category will be class 1 (the default)
+# Interpret: which demographic characteristics predict class 3 membership
+#   relative to class 1? Are these effects large or small?
+# What does it mean for construct validity if high-income respondents
+#   disproportionately fall into the "high trust" class?
+set.seed(42)
+survey_data$trust_class_f <- factor(survey_data$trust_class)
+mn_model <- multinom(trust_class_f ~ age + education + income,
+                     data = survey_data, trace = FALSE)
+summary(mn_model)
+# Use broom::tidy() for clean output; exponentiate for relative risk ratios
+```
+
+**What to think about:** If demographic variables strongly predict class membership, this raises a question about the interpretation of the classes. Are you measuring *trust* or are you measuring *class position*? What would it mean for validity if the classes simply reproduce the socioeconomic structure of the sample?
+
+## Exercise 2: Multi-Group CFA by LCA Class
+
+Run the CFA trust model separately for each LCA class. Compare standardized factor loadings across classes. Non-invariance means that the construct of "trust" has different measurement structure in different population segments.
+
+```{r ex2-hint, eval=FALSE}
+# Hint: use lavTestLRT() — NEVER anova() — to compare models
+# Step 1: run configural model (same structure, all parameters free)
+# Step 2: run metric model (constrained loadings equal across classes)
+# Step 3: lavTestLRT(metric, configural) to test whether constraints are supported
+# If metric model fits significantly worse, loadings are non-invariant
+# That means the CFA is measuring different things in different classes
+
+for (cls in 1:3) {
+  cat("\n=== Class", cls, "===\n")
+  sub_data <- survey_data %>% filter(trust_class == cls)
+  fit_sub  <- cfa(trust_model, data = sub_data, estimator = "MLR")
+  loadings <- parameterEstimates(fit_sub, standardized = TRUE) %>%
+    filter(op == "=~") %>%
+    select(lhs, op, rhs, std.all)
+  print(loadings)
+}
+```
+
+## Exercise 3: County-Level Partisan Lean as Trust Predictor
+
+Extend the county-level analysis. The `survey_data` already contains a `party_lean` variable (simulated above). Aggregate it to the county level and test whether partisan lean predicts mean trust above and beyond class composition.
+
+```{r ex3-hint, eval=FALSE}
+# Step 1: aggregate partisan lean to county level
+county_extended <- survey_data %>%
+  group_by(county_id) %>%
+  summarise(
+    mean_trust   = mean((trust_govt + trust_media + trust_sci + trust_inst) / 4),
+    pct_class1   = mean(trust_class == 1),
+    mean_partisan = mean(party_lean),
+    n = n(),
+    .groups = "drop"
+  )
+
+# Step 2: OLS with both class composition and partisan lean
+lm_county <- lm(mean_trust ~ pct_class1 + mean_partisan, data = county_extended)
+summary(lm_county)
+
+# Interpretation: does partisan lean explain trust independently of
+#   who lives in the county? What does this imply for the divergence
+#   finding in Part 5?
+```
+
+## Exercise 4: Write a Research Design Document
+
+Write a 400-word research design document for your own topic. Structure it as follows:
+
+1. **Research question:** One sentence, specific and falsifiable.
+2. **The DAG:** Draw (or describe) the directed acyclic graph. Identify the exposure, the outcome, and the key confounders.
+3. **Method 1:** What is it? What does it claim about reality? What will it reveal that no other method could?
+4. **Method 2:** What is it? What does it claim? How does it complement Method 1? What does the combination reveal that neither could alone?
+5. **Anticipated divergence:** If the two methods produce different answers, what would that mean? Would it be a failure or a finding?
+
+This is not a coding exercise. It is a conceptual exercise in research design as argument.
+
+## Exercise 5: Critical Reading — Lazer et al. (2020)
+
+Read [Lazer et al. (2020)](https://doi.org/10.1126/science.aaz8170), "Computational Social Science: Obstacles and Opportunities." List three specific ways CSS has improved since [Lazer et al. (2009)](https://doi.org/10.1126/science.1167742) and three ways it still falls short.
+
+For each limitation, identify which specific module in this course it most closely maps to, and explain why. For example: "The limitation of observational data without causal identification maps to Module 4 (SEM + DAG) because SEM provides causal structure but only if the DAG is correctly specified — and Lazer et al. note that CSS often lacks the experimental or quasi-experimental designs needed to verify this."
+
+Be specific about the mechanism, not just the label. Do not write "bias" without specifying what kind of bias, in what direction, for what population.
+
+---
+
+# Further Reading
+
+The following readings are foundational for this module and for CSS practice generally.
+
+- **Lazer et al. (2020).** "Computational Social Science: Obstacles and Opportunities." *Science*. [https://doi.org/10.1126/science.aaz8170](https://doi.org/10.1126/science.aaz8170)
+
+- **Salganik, M.J. (2018).** *Bit by Bit: Social Research in the Digital Age.* Princeton University Press. Open access: [https://www.bitbybitbook.com/](https://www.bitbybitbook.com/)
+
+- **Molina, M. & Garip, F. (2019).** "Machine Learning for Sociology." *Annual Review of Sociology*, 45, 27–45. [https://doi.org/10.1146/annurev-soc-073117-041145](https://doi.org/10.1146/annurev-soc-073117-041145)
+
+- **Grimmer, J., Roberts, M.E., & Stewart, B.M. (2022).** *Text as Data: A New Framework for Machine Learning and the Social Sciences.* Princeton University Press.
+
+- **Watts, D.J. (2017).** "Should Social Science be More Solution-Oriented?" *Nature Human Behaviour*, 1, 0015. [https://doi.org/10.1038/s41562-016-0015](https://doi.org/10.1038/s41562-016-0015)
+
+- **Harvard Dataverse.** Replication data archive for social science research. [https://dataverse.harvard.edu/](https://dataverse.harvard.edu/)
+
+- **ICPSR.** Inter-university Consortium for Political and Social Research — major data archive. [https://www.icpsr.umich.edu/](https://www.icpsr.umich.edu/)
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

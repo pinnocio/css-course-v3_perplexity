@@ -1,0 +1,666 @@
+---
+title: "Module 7: Network Analysis for Social Scientists"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(igraph)
+library(igraphdata)
+library(tidygraph)
+library(ggraph)
+library(statnet)
+library(ergm)
+library(intergraph)
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(here)
+library(GGally)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, students will be able to:
+
+1. Articulate the epistemological assumptions of network analysis and distinguish relational data from attribute data.
+2. Construct, manipulate, and describe network objects in R using `igraph` and `tidygraph`.
+3. Compute and interpret four canonical centrality measures — degree, betweenness, closeness, and eigenvector centrality — and explain what each captures about structural position.
+4. Apply and compare three community detection algorithms (Louvain, Walktrap, Infomap) and evaluate their accuracy using the Adjusted Rand Index.
+5. Estimate Exponential Random Graph Models (ERGMs) using the `ergm` package and interpret network-level coefficients.
+6. Connect network concepts — structural holes, weak ties, and core-periphery structures — to substantive theories across sociology, political science, public health, criminology, and economics.
+
+---
+
+# Epistemological Opening
+
+Network analysis rests on a foundational ontological claim: that *relations* are real and causally consequential, not merely derivative of individual attributes. This is a non-trivial commitment. Most social science — survey research, regression analysis, factor analysis — treats the individual as the unit of observation and social structure as a background variable to be controlled for. Network analysis inverts this priority.
+
+What kind of knowledge does network analysis produce? It produces **structural knowledge**: who is adjacent to whom, which nodes broker information flows, where communities crystallize, how information spreads or fails to spread. These are things you cannot know from any amount of individual-level attribute data.
+
+What does it assume? It assumes that **ties are the right unit of analysis** for the question at hand, that the boundary of the network has been specified non-arbitrarily (the "boundary specification problem" is one of the hardest methodological challenges in the field), and that the observed network is a reasonable snapshot of a dynamic and partially-observed social process.
+
+What can it never tell us? Network analysis cannot, by itself, establish causation. Does homophily cause tie formation, or does tie formation cause homophily? The cross-sectional network cannot answer this. It cannot tell you what is flowing through the ties, only that the ties exist. And it is perpetually vulnerable to measurement error: missing ties (actors falsely reported as unconnected) are structurally more consequential than missing nodes, and most network data have abundant missing ties.
+
+The analyst must carry these limitations consciously. Network analysis is a powerful lens, not a transparent window.
+
+---
+
+# Why Networks?
+
+Social life is fundamentally relational. This claim is not metaphorical — it is a methodological demand. When sociologists speak of social structure, they mean the pattern of relations among actors, not the distribution of attributes within a population. Yet the dominant toolkit of quantitative social science — regression, factor analysis, structural equation modeling — is built for attribute data. We model individual characteristics: income, education, race, political affiliation. We treat each observation as independent. We then invoke "social context" as a theoretical concept while simultaneously assuming it away in our estimation strategy.
+
+Networks supply the missing layer. Between the micro level of individual cognition and action, and the macro level of institutions and systems, lies a meso level of relational structure. This is where Granovetter's (1973) job-finding insight lives: it is not your personal qualifications alone that determine your employment outcome, but your position in a network of social ties. Burt's (1992) theory of structural holes makes the same point: profit, power, and information advantages accrue to actors who bridge disconnected groups, not merely to actors with superior individual attributes.
+
+This matters for causal inference. An individual's behavior is often better predicted by their position in a network than by their measured attributes. A voter who is embedded in a dense cluster of partisans will become more extreme over time — not because of their own pre-existing ideology, but because of the information environment created by their network position (Bail et al. 2018). A child born into a neighborhood with low collective efficacy faces worse health outcomes — not because of heritable risk factors, but because of the spatial network of social control (Sampson et al. 1997).
+
+Network analysis does not replace other methods. It complements them. The most powerful CSS designs combine network measures (centrality, clustering coefficient, structural hole constraint) with regression, spatial, and text analysis. The goal of this module is to give you the methodological vocabulary to build those hybrid designs.
+
+---
+
+# Graph Theory Fundamentals
+
+A graph \(G = (V, E)\) consists of a set of **nodes** (vertices) \(V\) and a set of **edges** (ties) \(E\). Edges can be:
+
+- **Directed** (asymmetric): A follows B does not imply B follows A (Twitter).
+- **Undirected** (symmetric): A and B are mutual friends (karate club membership).
+- **Weighted**: edges carry a numeric value (frequency of contact, tie strength).
+- **Unweighted**: edges are binary (present or absent).
+
+```{r graph-basics}
+# Simple undirected graph
+g_simple <- graph_from_edgelist(
+  matrix(c(1, 2, 1, 3, 2, 4, 3, 4, 4, 5), ncol = 2, byrow = TRUE),
+  directed = FALSE
+)
+
+plot(g_simple,
+     vertex.label = V(g_simple),
+     vertex.color = "steelblue",
+     vertex.label.color = "white",
+     vertex.size = 30,
+     main = "Simple Undirected Graph")
+
+# Network properties
+cat("Nodes:", vcount(g_simple), "\n")
+cat("Edges:", ecount(g_simple), "\n")
+cat("Density:", round(edge_density(g_simple), 4), "\n")
+cat("Average path length:", round(mean_distance(g_simple, directed = FALSE), 4), "\n")
+cat("Transitivity (clustering coefficient):",
+    round(transitivity(g_simple, type = "global"), 4), "\n")
+```
+
+**Density** is the proportion of possible edges that are present: \(\frac{|E|}{|V|(|V|-1)/2}\) for undirected graphs. **Transitivity** (global clustering coefficient) measures the probability that two neighbors of a node are also neighbors of each other — the tendency toward triadic closure. **Average path length** is the mean shortest path between all pairs of nodes.
+
+---
+
+# Network Formation Models
+
+Understanding how networks form is prerequisite to understanding what network structure means. Three canonical models generate qualitatively different structures.
+
+## Erdős–Rényi: Random Networks
+
+In the G(n, p) model, each pair of nodes is connected independently with probability \(p\).
+
+```{r er-model}
+set.seed(42)
+er_graph <- erdos.renyi.game(n = 100, p.or.m = 0.05, type = "gnp")
+cat("Erdős-Rényi: density =", round(edge_density(er_graph), 4),
+    ", avg degree =", round(mean(igraph::degree(er_graph)), 4), "\n")
+cat("Clustering coefficient:", round(transitivity(er_graph, "global"), 4), "\n")
+cat("Average path length:", round(mean_distance(er_graph), 4), "\n")
+```
+
+Random networks have **low clustering** (approximately equal to density) and **short average path length** that shrinks logarithmically with network size. Real social networks are not random: they have far higher clustering than expected by chance.
+
+## Small-World Networks (Watts & Strogatz 1998)
+
+The Watts-Strogatz model begins with a regular ring lattice (high clustering, long paths) and randomly rewires a fraction \(p\) of edges. Even small \(p\) dramatically shortens path length while preserving most clustering.
+
+```{r sw-model}
+set.seed(42)
+sw_graph <- watts.strogatz.game(dim = 1, size = 100, nei = 4, p = 0.05)
+cat("Small-world: clustering =", round(transitivity(sw_graph, "global"), 4),
+    ", avg path =", round(mean_distance(sw_graph), 4), "\n")
+```
+
+Small-world networks exhibit **high clustering** AND **short paths** — a combination impossible in regular lattices or random graphs alone. Most empirical social networks are small worlds. This matters: information spreads rapidly (short paths) but neighborhoods remain locally dense (high clustering), enabling both global diffusion and local coordination.
+
+## Scale-Free Networks: Barabási-Albert and Preferential Attachment
+
+The Barabási-Albert model grows the network by adding nodes one at a time, with each new node preferentially attaching to existing nodes in proportion to their current degree ("rich get richer").
+
+```{r sf-model}
+set.seed(42)
+sf_graph <- barabasi.game(n = 100, power = 1, m = 2, directed = FALSE)
+
+deg_dist <- table(igraph::degree(sf_graph))
+tibble(
+  degree = as.integer(names(deg_dist)),
+  count  = as.integer(deg_dist)
+) %>%
+  ggplot(aes(x = degree, y = count)) +
+  geom_point(colour = "steelblue", size = 2) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(
+    title = "Scale-Free Degree Distribution (log-log)",
+    x     = "Degree (log)",
+    y     = "Count (log)",
+    caption = "Barabási-Albert preferential attachment model, n=100"
+  ) +
+  theme_minimal()
+```
+
+A linear relationship on the log-log plot indicates a **power-law degree distribution**: \(P(k) \sim k^{-\gamma}\). Most nodes have very few connections; a small number of **hubs** have very many. Sociologically, this structure is simultaneously robust (random removal of nodes rarely hits a hub) and fragile (targeted removal of hubs rapidly fragments the network). Organizations like terrorist cells, disease superspreaders, and financial contagion all exploit or are vulnerable to hub structure.
+
+---
+
+# The Karate Club Network
+
+Zachary's (1977) karate club network is the canonical benchmark in network analysis. It records the friendship ties among 34 members of a university karate club during a dispute between the instructor (Mr. Hi, node 1) and the club administrator (node 34). The club ultimately split into two factions, making it an ideal testbed for community detection.
+
+```{r karate-load}
+data(karate)
+
+cat("Nodes:", vcount(karate), "\n")
+cat("Edges:", ecount(karate), "\n")
+cat("Density:", round(edge_density(karate), 4), "\n")
+
+# Faction attribute — NOTE: capital F
+cat("Faction attribute values:", unique(V(karate)$Faction), "\n")
+cat("Faction 1 (Mr. Hi's group):", sum(V(karate)$Faction == 1), "members\n")
+cat("Faction 2 (Administrator's group):", sum(V(karate)$Faction == 2), "members\n")
+```
+
+The network has 34 nodes and 78 edges. Density of ~0.14 means about 14% of all possible ties are present — typical for a real social network. The `Faction` attribute (note capital F) records which group each member joined after the split.
+
+---
+
+# Centrality Measures
+
+Centrality operationalizes the intuitive notion of "importance" or "influence" in a network. Four measures dominate the literature, each capturing a distinct structural logic.
+
+- **Degree centrality**: number of direct connections. High degree = high local activity.
+- **Betweenness centrality**: frequency with which a node lies on shortest paths between other pairs. High betweenness = broker / gatekeeper.
+- **Closeness centrality**: inverse of average shortest path to all other nodes. High closeness = rapid information access.
+- **Eigenvector centrality**: connections to well-connected others. High eigenvector = central in the global network (Google PageRank is a variant).
+
+```{r centrality}
+centrality_df <- tibble(
+  node        = V(karate)$name,
+  degree      = igraph::degree(karate) / (igraph::vcount(karate) - 1),
+  betweenness = igraph::betweenness(karate, normalized = TRUE),
+  closeness   = igraph::closeness(karate, normalized = TRUE),
+  eigenvector = eigen_centrality(karate)$vector
+)
+
+# Scatter matrix
+set.seed(42)
+ggpairs(
+  centrality_df,
+  columns = 2:5,
+  upper   = list(continuous = "cor"),
+  lower   = list(continuous = "points"),
+  diag    = list(continuous = "densityDiag")
+) +
+  labs(title = "Centrality Measure Correlations: Karate Network")
+```
+
+The pairwise correlations reveal that degree and eigenvector centrality are highly correlated — being well-connected and being connected to well-connected others are not independent in this network. Betweenness shows less alignment, because some high-degree nodes are embedded in dense clusters (they have many connections but are not on many shortest paths), while some lower-degree nodes bridge clusters.
+
+```{r centrality-top5}
+centrality_df %>%
+  slice_max(degree, n = 5) %>%
+  kbl(caption = "Top 5 Nodes: Degree Centrality", digits = 4) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"))
+
+centrality_df %>%
+  slice_max(betweenness, n = 5) %>%
+  kbl(caption = "Top 5 Nodes: Betweenness Centrality", digits = 4) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"))
+```
+
+**Mr. Hi (node 1)** and the **Administrator (node 34)** are the two structurally dominant actors. Mr. Hi has the highest degree — he maintains the most ties, reflecting his role as the social hub of one faction. The Administrator (node 34) is often highest on betweenness — he connects across the two emerging factions and controls information flow, consistent with his administrative role as the formal authority of the club. The contrast illustrates a key theoretical point: formal authority (betweenness, gatekeeping) and social popularity (degree) are empirically distinct structural positions.
+
+---
+
+# Community Detection
+
+Community detection algorithms seek to partition a network into subgroups that are more densely connected internally than to the rest of the network. Three algorithms from different algorithmic traditions are compared here.
+
+```{r community-detection}
+# Louvain (modularity optimization)
+set.seed(42)
+comm_louvain <- cluster_louvain(karate, weights = NA)
+
+# Walktrap (random walk similarity)
+set.seed(42)
+comm_walktrap <- cluster_walktrap(karate)
+
+# Infomap (information-theoretic)
+set.seed(42)
+comm_infomap <- cluster_infomap(karate)
+
+# Modularity scores
+cat("Louvain modularity:", round(modularity(comm_louvain), 4), "\n")
+cat("Walktrap modularity:", round(modularity(comm_walktrap), 4), "\n")
+cat("Infomap modularity:", round(modularity(comm_infomap), 4), "\n")
+
+cat("\nNumber of communities:\n")
+cat("  Louvain:", length(unique(membership(comm_louvain))), "\n")
+cat("  Walktrap:", length(unique(membership(comm_walktrap))), "\n")
+cat("  Infomap:", length(unique(membership(comm_infomap))), "\n")
+
+# ARI against known factions
+ari_louvain  <- igraph::compare(membership(comm_louvain),  V(karate)$Faction,
+                                method = "adjusted.rand")
+ari_walktrap <- igraph::compare(membership(comm_walktrap), V(karate)$Faction,
+                                method = "adjusted.rand")
+ari_infomap  <- igraph::compare(membership(comm_infomap),  V(karate)$Faction,
+                                method = "adjusted.rand")
+
+cat(sprintf("\nARI against known factions:\n  Louvain: %.3f\n  Walktrap: %.3f\n  Infomap: %.3f\n",
+            ari_louvain, ari_walktrap, ari_infomap))
+```
+
+The **Adjusted Rand Index (ARI)** measures agreement between two partitions, corrected for chance. ARI = 1.0 is perfect recovery; ARI = 0 is chance-level; ARI < 0 is worse than random. All three algorithms recover the known faction split reasonably well. Walktrap often performs best on this network because its random-walk similarity measure is sensitive to the localized, transitivity-rich structure of real social cleavages. Louvain's modularity maximization can fragment the network into more communities than the ground truth, while Infomap's information-theoretic criterion sometimes merges weakly-separated groups.
+
+The deeper point: no algorithm "finds the true communities." Community structure is a model of the network, not a property of it. Different algorithms answer slightly different questions about where density concentrates.
+
+---
+
+# Visualizing the Karate Network with `ggraph`
+
+```{r ggraph-viz, fig.height=7}
+set.seed(42)
+karate_tbl <- as_tbl_graph(karate) %>%
+  activate(nodes) %>%
+  mutate(
+    community  = as.factor(group_louvain(weights = NULL)),
+    centrality = centrality_betweenness(normalized = TRUE)
+  )
+
+set.seed(42)
+ggraph(karate_tbl, layout = "fr") +
+  geom_edge_link(aes(width = weight), alpha = 0.4, colour = "grey60") +
+  geom_node_point(aes(colour = community, size = centrality)) +
+  geom_node_label(aes(label = name), repel = TRUE, size = 2.5) +
+  scale_edge_width_continuous(range = c(0.3, 2.0)) +
+  scale_size_continuous(range = c(3, 10)) +
+  scale_colour_brewer(palette = "Set2") +
+  labs(
+    title   = "Zachary's Karate Club: Community Structure",
+    colour  = "Community",
+    size    = "Betweenness",
+    caption = "Fruchterman-Reingold layout; edge width = tie weight; node size = betweenness centrality"
+  ) +
+  theme_void()
+```
+
+The Fruchterman-Reingold layout is a force-directed algorithm: nodes repel each other while edges attract connected nodes. The resulting layout places structurally similar nodes near each other without any geographic information — the spatial proximity in the plot is purely relational. Notice how nodes 1 and 34 appear at opposite poles, consistent with their roles as faction leaders. Nodes near the center tend to have higher betweenness because they maintain ties to both sides.
+
+---
+
+# Ego Networks and Structural Holes
+
+An **ego network** consists of a focal node (ego), all its direct neighbors (alters), and all ties among those alters. Ego networks are the unit of analysis in much of Burt's structural holes theory.
+
+**Constraint** measures the extent to which ego's contacts are themselves connected to each other. High constraint = ego is embedded in a closed, redundant cluster (no structural holes). Low constraint = ego bridges disconnected others = structural holes = brokerage advantage.
+
+```{r ego-and-holes}
+# Ego network of node 1 (Mr. Hi)
+ego_net <- make_ego_graph(karate, order = 1, nodes = 1)[[1]]
+cat("Mr. Hi ego network: nodes =", vcount(ego_net),
+    ", edges =", ecount(ego_net), "\n")
+
+# Burt's constraint for all nodes
+constraint_vec <- constraint(karate)
+
+tibble(
+  node       = V(karate)$name,
+  constraint = constraint_vec
+) %>%
+  slice_min(constraint, n = 8) %>%
+  kbl(caption = "Lowest Constraint Nodes (Most Structural Holes)", digits = 4) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"))
+```
+
+Nodes with low constraint are brokers: their contacts are *not* connected to each other, so the node controls the only path between otherwise disconnected groups. In labor markets, Burt (2004) showed that managers with low network constraint received better performance reviews and higher compensation — not because they worked harder, but because they controlled information flows between groups with complementary knowledge.
+
+Node 1 (Mr. Hi) typically has higher constraint than node 34 (the Administrator), reflecting his embedding in a tight friendship cluster. The Administrator's cross-faction ties produce lower constraint — more structural holes, more brokerage power.
+
+---
+
+# Stochastic Block Models (SBM)
+
+Community detection algorithms are heuristic procedures: they optimize an objective function (modularity, map equation) without a probabilistic generative model. **Stochastic Block Models** are different: they are generative probabilistic models of network structure.
+
+In an SBM, nodes are assigned to blocks (latent classes), and the probability of an edge between any two nodes is determined solely by their block memberships. Formally, for nodes \(i \in k\) and \(j \in l\):
+
+\[P(A_{ij} = 1) = \theta_{kl}\]
+
+where \(\Theta\) is the \(K \times K\) matrix of block-level connection probabilities. If \(\Theta\) is high on the diagonal, the model recovers community structure. If a block connects densely to other blocks but sparsely internally, it captures **core-periphery** structure. If two blocks connect densely to each other but not to themselves, the model captures **bipartite-like** structure.
+
+SBM inference is typically done via variational expectation-maximization (vEM) or MCMC. The `sbm` package in R implements vEM for simple and bipartite SBMs.
+
+```{r sbm-conceptual, eval=FALSE}
+# SBM fitting using the sbm package (eval=FALSE: slow for large networks)
+# library(sbm) — loaded separately if running this chunk interactively
+adj_karate <- as_adjacency_matrix(karate, sparse = FALSE)
+sbm_result <- estimateSimpleSBM(
+  adj_karate,
+  model     = "bernoulli",
+  dimLabels = NULL,
+  estimOptions = list(verbosity = 0)
+)
+# Optimal number of blocks
+cat("Optimal blocks (ICL criterion):", sbm_result$nbBlocks, "\n")
+# Block membership
+cat("Block assignments:", sbm_result$memberships, "\n")
+# Connection probability matrix
+print(round(sbm_result$connectParam$mean, 3))
+```
+
+A core-periphery structure would appear as a \(\Theta\) matrix like the following — the core block connects densely with everyone; the periphery connects only to the core, not internally:
+
+```{r sbm-coreper-table}
+tibble(
+  Block      = c("Core", "Periphery"),
+  Core       = c(0.75, 0.35),
+  Periphery  = c(0.35, 0.04)
+) %>%
+  kbl(caption = "Stylized Core-Periphery Connection Probability Matrix",
+      digits = 2) %>%
+  kable_styling(bootstrap_options = c("striped", "condensed"), full_width = FALSE)
+```
+
+This pattern is common in trade networks (a small set of central economies trading intensively with each other and with peripheral economies, but peripheral economies rarely trading with each other) and in citation networks (a core of high-impact papers cited by many peripheral papers).
+
+---
+
+# Multilayer Networks
+
+Real social systems rarely consist of a single type of tie. The same actors are simultaneously embedded in kinship networks, economic exchange networks, political alliance networks, and communication networks. **Multilayer network analysis** represents all tie types simultaneously, allowing researchers to study how structure in one layer shapes or is shaped by structure in others.
+
+Classic examples:
+
+- **Padgett's Florentine families (1993)**: marriage alliances and business partnerships among Renaissance Florence's elite families. The Medici gained political dominance not through either network alone, but through their unique position bridging both.
+- **Add Health**: the National Longitudinal Study of Adolescent Health collected friendship, romantic, and advice networks on the same students, enabling study of how different tie types predict health behaviors.
+- **Twitter**: follow (parasocial), retweet (endorsement), and mention (conversation) networks on the same users — each layer reveals different aspects of information flow and influence.
+
+```{r florentine-multilayer}
+data("florentine", package = "ergm")
+
+# Convert statnet objects to igraph via intergraph
+flo_marriage <- asIgraph(flomarriage)
+flo_business <- asIgraph(flobusiness)
+
+cat("Marriage network: nodes =", vcount(flo_marriage),
+    ", edges =", ecount(flo_marriage), "\n")
+cat("Business network: nodes =", vcount(flo_business),
+    ", edges =", ecount(flo_business), "\n")
+
+# Which families appear in BOTH layers?
+marriage_mat <- as_adjacency_matrix(flo_marriage, sparse = FALSE)
+business_mat <- as_adjacency_matrix(flo_business, sparse = FALSE)
+
+overlap_mat <- marriage_mat * business_mat
+overlap_pairs <- which(overlap_mat == 1, arr.ind = TRUE)
+n_overlap <- nrow(overlap_pairs) / 2  # undirected: each edge counted twice
+
+cat("Edges present in BOTH layers:", n_overlap, "\n")
+cat("Families with at least one cross-layer tie:",
+    length(unique(c(overlap_pairs[, 1], overlap_pairs[, 2]))), "\n")
+```
+
+The Medici family appears in both layers with disproportionate centrality in neither network alone. Their structural advantage comes from combining marriage alliances (social legitimacy) with business ties (economic leverage) — a cross-layer brokerage strategy that produced political dominance. This is a finding that disappears entirely if you analyze the two layers separately.
+
+---
+
+# Exponential Random Graph Models (ERGM)
+
+ERGMs are the workhorse statistical model for network data. They model the probability of observing a network \(y\) as a function of network statistics \(g(y)\) and a vector of parameters \(\theta\):
+
+\[P(Y = y \mid \theta) = \frac{\exp(\theta^T g(y))}{\kappa(\theta)}\]
+
+where \(\kappa(\theta)\) is a normalizing constant (intractable in closed form; estimated via MCMC). Network statistics can encode node attributes (`nodecov`), dyadic covariates (`edgecov`), or purely structural terms like triangles (`triangle`) or geometrically-weighted edgewise shared partners (`gwesp`).
+
+```{r ergm-florentine}
+data("florentine", package = "ergm")
+
+# Model 1: baseline density only
+model1 <- ergm(flomarriage ~ edges, verbose = FALSE)
+summary(model1)
+
+# Model 2: add wealth covariate
+model2 <- ergm(flomarriage ~ edges + nodecov("wealth"), verbose = FALSE)
+summary(model2)
+
+# AIC comparison
+AIC(model1, model2)
+```
+
+**Interpretation:**
+
+- `edges`: the baseline log-odds of any tie existing. A negative coefficient is typical — most pairs of families are *not* connected. The implied density is \(\text{logit}^{-1}(\hat{\theta}_{\text{edges}})\).
+- `nodecov("wealth")`: the change in log-odds of a tie for a one-unit increase in the *sum* of the two nodes' wealth scores. A positive coefficient means wealthier families (by combined wealth) are more likely to intermarry.
+
+```{r ergm-gwesp, eval=FALSE}
+# Model 3: add triadic closure (geometrically weighted edgewise shared partners)
+# eval=FALSE — MCMC estimation takes several minutes
+set.seed(42)
+model3 <- ergm(
+  flomarriage ~ edges + nodecov("wealth") + gwesp(0.5, fixed = TRUE),
+  verbose = FALSE,
+  control  = control.ergm(seed = 42)
+)
+summary(model3)
+
+# GOF diagnostic
+gof_m2 <- gof(model2, GOF = ~model, verbose = FALSE)
+plot(gof_m2)
+```
+
+The `gwesp` term captures **triadic closure**: the tendency for two families with a common marriage partner to also intermarry. This is the network analogue of "a friend of a friend is a friend." If the `gwesp` coefficient is positive and significant, the Florentine marriage network exhibits more triangles than expected by chance — consistent with theories of trust and social capital built through closed triads.
+
+---
+
+# Dynamic Networks
+
+Static snapshots miss everything that happens over time. Networks are not structures — they are processes. Ties form and dissolve; actors enter and exit; the same structural position can have radically different consequences at different moments in a cascade.
+
+Two main frameworks for dynamic network analysis exist:
+
+1. **Discrete-time snapshot comparison**: observe the network at multiple time points \(t_1, t_2, \ldots, t_T\) and model changes in the adjacency matrix. Computationally tractable but assumes stationarity within snapshots.
+
+2. **Continuous-time relational event models** (Butts 2008): model each tie-formation or tie-dissolution event as occurring at a precise moment. Allows fine-grained analysis of reciprocity, recency, and sequential dependencies. Implemented in the `rem` and `relevent` packages.
+
+The `networkDynamic` package in R stores networks with start and end times on each edge. The `ndtv` package creates animations of network evolution. For longitudinal panel data on the same actors, **stochastic actor-based models (SABMs)** — implemented in the `RSiena` package — simultaneously model network evolution and behavioral change as co-evolutionary processes. RSiena is the standard tool for school-based friendship and behavior studies (delinquency diffusion, smoking, obesity).
+
+The key insight from dynamic network analysis is that **timing matters**. An actor who bridges two communities at the moment those communities first encounter each other has enormous influence; the same position after communities have already established direct ties confers no brokerage advantage.
+
+---
+
+# Granovetter's Strength of Weak Ties: A Deep Dive
+
+Granovetter's 1973 paper is routinely cited as evidence that weak ties help people find jobs. This reading misses the structural argument. The paper's core claim is:
+
+> **Local bridges** — edges whose removal would increase the geodesic distance between their endpoints — are *necessarily* weak ties.
+
+A strong tie implies mutual embeddedness in a common social circle: ego and alter share many common friends (high overlap). A local bridge connects two parts of the network with no other path, which means there cannot be many mutual friends. Therefore, bridges are weak ties. And since bridges are the only paths between communities, *information that spans structural holes must travel through weak ties*.
+
+The consequence for information diffusion: dense clusters of strong ties become informationally self-referential. Novel information — new job leads, new ideas, new resources — enters communities from outside through weak bridging ties. Communities with *only* strong ties are structurally cut off from information that exists elsewhere in the social system.
+
+```{r granovetter-bridges}
+# Which edges are bridges in the karate network?
+bridges_karate <- bridges(karate)
+cat("Number of bridges:", length(bridges_karate), "\n")
+
+# Edge betweenness as continuous measure of bridging
+edge_between <- edge_betweenness(karate)
+
+tibble(
+  edge        = seq_along(edge_between),
+  betweenness = edge_between,
+  is_bridge   = seq_along(edge_between) %in% bridges_karate
+) %>%
+  slice_max(betweenness, n = 10) %>%
+  kbl(caption = "Top 10 Bridge-like Edges by Betweenness", digits = 2) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"))
+```
+
+The karate network has relatively few true bridges because it is fairly dense. But **edge betweenness** provides a continuous approximation: high-betweenness edges carry more shortest paths between communities, and thus function as the network's information highways. The Granovetterian prediction is that if you could measure tie strength in this network, high-betweenness edges would tend to be weaker ties — connecting actors with fewer mutual friends.
+
+---
+
+# Disciplinary Perspectives
+
+```{r perspectives-table}
+perspectives <- tibble(
+  Discipline       = c("Sociology", "Political Science", "Communication",
+                       "Public Health", "Criminology", "Economics"),
+  `Key Contribution` = c(
+    "Granovetter (1973) weak ties; Burt (1992) structural holes — relational mechanisms of labor market inequality",
+    "Cosponsorship networks reveal partisan clustering; international alliance networks; power = bridging across partisan divide",
+    "Bail et al. (2018) Twitter: exposure to outgroup bots *increased* political polarization — network structure can backfire",
+    "Christakis & Fowler (2007): obesity and smoking spread through social networks up to 3 degrees of separation",
+    "Papachristos (2009): gang violence as network epidemic — 70% of Chicago gun violence concentrated in 6% of residents linked by co-offending ties",
+    "Trade networks; labor market referrals; agglomeration economies; job finding through network bridging (Ioannides & Loury 2004)"
+  ),
+  `DOI / Reference` = c(
+    "10.1086/225469; 10.1177/000312240006500604",
+    "Fowler 2006: 10.1017/S0003055406062489",
+    "10.1073/pnas.1804840115",
+    "10.1056/NEJMsa066082; 10.1056/NEJMsa0706154",
+    "10.1086/605383",
+    "10.1257/jel.41.4.1101"
+  )
+)
+
+perspectives %>%
+  kbl(caption = "Network Analysis Across Disciplines") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  column_spec(2, width = "40%") %>%
+  column_spec(3, width = "20%")
+```
+
+**Sociology — Structural Power**: Granovetter showed that job-finding in professional markets disproportionately involves weak ties — not because weak ties are helpful per se, but because they are the only paths to information beyond one's immediate cluster. Burt's structural holes formalize this: constraint is inversely related to career advancement, independent of individual human capital.
+
+**Political Science — Partisan Networks**: Congressional cosponsorship networks exhibit strong homophily (Democrats cosponsor Democrats; Republicans cosponsor Republicans) but the bridging nodes — those who cosponsor across party lines — are disproportionately effective at passing legislation. Power is in the bridge, not the hub.
+
+**Communication — Echo Chambers**: Bail et al. (2018) found the counterintuitive result that exposing Twitter users to outgroup political messages (via bots they followed) *increased* polarization rather than decreasing it. The network structure — being embedded in a strong ingroup — made outgroup exposure backfire. This is a cautionary finding for theories that assume exposure alone drives opinion change.
+
+**Public Health — Behavioral Contagion**: Christakis and Fowler's (2007) Framingham Heart Study analyses showed obesity spreading through social networks to three degrees of separation — to friends of friends of friends. The mechanism is likely social norms and behavioral modeling, not biological contagion. Network position predicts future health behavior better than individual risk factors alone.
+
+**Criminology — Violence as Epidemic**: Papachristos (2009) analyzed Chicago gang violence as network diffusion: gunshot victimization clustered in co-offending networks, with 70% of gun homicides occurring in a network containing only 6% of the population (doi:10.1086/605383). This reframed violence prevention from individual risk assessment to network-level intervention.
+
+**Economics — Labor Market Networks**: Montgomery (1991) and subsequent work showed that labor market referrals produce wage inequality because high-wage workers refer high-wage contacts — network homophily translates into persistent earnings gaps between demographically separated network clusters.
+
+---
+
+# Real-World Network Datasets
+
+```{r datasets-table}
+tibble(
+  Dataset              = c("Add Health", "SNAP (Stanford)", "Congressional Cosponsorship",
+                           "Krebs 9/11 Network", "Benkler Hyperlink Network",
+                           "World Trade Organization", "SIENA Longitudinal Studies"),
+  Description          = c(
+    "Friendship, romantic, advice ties among ~90k US adolescents; 4 waves 1994-2002",
+    "Hundreds of real-world networks: social, web, road, communication; free download",
+    "House/Senate bill cosponsorship as bipartite network; DW-NOMINATE scores available",
+    "Reconstruction of 9/11 hijacker communication network; used in counterterrorism research",
+    "Hyperlinks among political blogs (Adamic & Glance 2005); classic polarization study",
+    "Bilateral trade flows as weighted directed network; gravity model benchmark",
+    "Longitudinal friendship and behavior panel data; RSiena tutorials and datasets"
+  ),
+  Access               = c(
+    "icpsr.umich.edu (restricted)",
+    "snap.stanford.edu/data",
+    "voteview.com + congress.gov bulk data",
+    "Valdis Krebs personal website",
+    "Original paper supplementary materials",
+    "WTO statistics portal; CEPII BACI database",
+    "RSiena package vignettes; Snijders lab Groningen"
+  )
+) %>%
+  kbl(caption = "Real-World Network Datasets for Social Science Research") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  column_spec(2, width = "40%")
+```
+
+---
+
+# Exercises
+
+**Exercise 1.** Compute all four centrality measures for the karate network (degree, betweenness, closeness, eigenvector). Create a table showing the top node by each measure. Is the "most central" node always the same person? Explain why the measures agree or disagree in this case.
+
+*Hint*: Use the `centrality_df` object created earlier. Compare the `slice_max()` results for each column.
+
+---
+
+**Exercise 2.** Compare Louvain, Walktrap, and Infomap community detection using ARI against the known `Faction` attribute. Which algorithm best recovers the actual split? Interpret an ARI score of, say, 0.65 — what does that number mean in plain English?
+
+*Hint*: ARI = 1 is perfect agreement; ARI = 0 is random. Values > 0.6 are generally considered strong agreement. Check whether the algorithms that find fewer communities (closer to 2) do better than those that find more.
+
+---
+
+**Exercise 3.** Estimate the ERGM model with `edges + nodecov("wealth")`. Then add `nodecov("priorates")` (number of seats on the city council) as a third term. Use `AIC()` to compare models. Does priorate membership improve fit beyond wealth? Interpret the new coefficient: does political prominence predict tie formation, controlling for wealth?
+
+*Hint*: `names(flomarriage %v% "")` lists available node attributes. Compare model AICs — lower is better.
+
+---
+
+**Exercise 4.** Extract the ego network of the **Administrator (node 34)**. Compare his ego network to Mr. Hi's (node 1) on: ego network size (number of alters), density within the ego network, and Burt's constraint score. What does the structural comparison reveal about the two leaders' different bases of power?
+
+*Hint*: `make_ego_graph(karate, order=1, nodes=34)[[1]]` extracts the ego network. Use `edge_density()` on the ego graph. Pull constraint from `constraint_vec`.
+
+---
+
+**Exercise 5.** Take the scale-free graph (`sf_graph`). Identify the top 5 nodes by degree and remove them (`delete_vertices()`). Compute the new average path length (use `mean_distance()`). Then, starting fresh from `sf_graph`, remove 5 *random* nodes and compute average path length. Repeat the random removal with `set.seed(42)`. What does the comparison reveal about the robustness vs. fragility trade-off in scale-free networks?
+
+*Hint*: Targeted removal of hubs should dramatically increase path length or fragment the network. Random removal should have minimal effect. This is the core argument of Barabási & Albert (2000) on network resilience.
+
+---
+
+**Exercise 6.** Design a multi-method study combining network analysis with **one other method** from this course (LCA, spatial analysis, or text analysis). Specify: (a) the research question; (b) the population and network boundary; (c) what network measures you would compute; (d) what the second method adds; (e) what causal identification strategy, if any, you would use.
+
+*Example (do not copy):* "How does network isolation mediate the relationship between neighborhood disadvantage and political non-participation? Spatial: identify disadvantaged neighborhoods. Network: ego network surveys of residents. LCA: latent types of political engagement. Integration: the network measures mediate between spatial disadvantage and LCA membership."
+
+---
+
+# Further Reading
+
+| Reference | Topic | DOI |
+|-----------|-------|-----|
+| Borgatti et al. (2009) *Science* | Network analysis in social science | [10.1126/science.1165821](https://doi.org/10.1126/science.1165821) |
+| Watts & Strogatz (1998) *Nature* | Small-world networks | [10.1038/30918](https://doi.org/10.1038/30918) |
+| Snijders (2011) *Annual Review of Sociology* | Statistical models for social networks | [10.1146/annurev.soc.012809.102709](https://doi.org/10.1146/annurev.soc.012809.102709) |
+| Granovetter (1973) *American Journal of Sociology* | Strength of weak ties | [10.1086/225469](https://doi.org/10.1086/225469) |
+| Papachristos (2009) *American Journal of Sociology* | Gang violence as network epidemic | [10.1086/605383](https://doi.org/10.1086/605383) |
+| Bail et al. (2018) *PNAS* | Social media exposure and polarization | [10.1073/pnas.1804840115](https://doi.org/10.1073/pnas.1804840115) |
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

@@ -1,0 +1,1105 @@
+---
+title: "Module 4: SEM, Causal Inference, and Longitudinal Models"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(lavaan)
+library(semPlot)
+library(dagitty)
+library(ggdag)
+library(mediation)
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(here)
+library(rdrobust)
+library(MatchIt)
+library(lmtest)
+library(psych)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, you will be able to:
+
+1. Construct and interpret directed acyclic graphs (DAGs) using `dagitty` and `ggdag`, identify the minimal adjustment set for a causal estimand, and explain d-separation, the backdoor criterion, and collider bias.
+2. Specify, estimate, and interpret a full structural equation model in `lavaan`, combining a measurement model with a structural path model, and justify the presence of correlated residuals on substantive grounds.
+3. Conduct modern causal mediation analysis using the potential outcomes framework, distinguish ACME from ADE, and interpret sensitivity analyses for unmeasured confounding.
+4. Specify and fit latent growth curve models and cross-lagged panel models in `lavaan`, interpreting mean and variance of latent growth parameters and the direction of cross-lagged effects.
+5. Apply four quasi-experimental designs — difference-in-differences, regression discontinuity, propensity score matching, and instrumental variables — to simulated data, diagnosing identification threats in each design.
+6. Connect SEM and causal inference methods to substantive questions in sociology, political science, psychology, public health, and communication research.
+
+---
+
+# Epistemological Opening
+
+Structural equation modeling occupies an unusual position in the epistemology of social science. Statistically, it is a multivariate regression system that simultaneously estimates multiple equations with latent variables. Epistemologically, it claims to do something far more ambitious: to test *causal structures* against *observational data*. This is the source of both its power and its danger.
+
+SEM assumes that the researcher has correctly specified the causal graph — that the model includes all relevant variables, that the direction of each arrow is correct, and that the error terms satisfy the assumptions required for identification. These assumptions are not testable from the data alone. A model that fits well (CFI > 0.95, RMSEA < 0.05) is consistent with many different causal structures that produce the same covariance matrix. This is the fundamental lesson of the *equivalent model* literature (MacCallum et al., 1993): there is always a set of alternative models that are statistically indistinguishable from any given SEM.
+
+What SEM *can* tell us is whether our proposed causal structure is inconsistent with the data — that is, whether the data falsifies the model. A poor-fitting model is disconfirming evidence. A good-fitting model is consistent evidence, not confirming evidence. The modern synthesis of SEM with the potential outcomes framework (Pearl's do-calculus, Rubin's causal model) provides a rigorous foundation for the conditions under which observational SEM can recover causal effects: specifically, when the DAG is correctly specified and there are no unmeasured confounders on the causal paths of interest.
+
+---
+
+# Part 1: DAGs and Causal Reasoning
+
+## The Potential Outcomes Framework
+
+The potential outcomes framework, formalized by Rubin (1974) and extended by Imbens & Rubin (2015), defines causal effects in terms of counterfactuals. For each unit $i$, let $Y_i(1)$ be the outcome if the unit received treatment and $Y_i(0)$ be the outcome if it did not. The *individual treatment effect* is $\tau_i = Y_i(1) - Y_i(0)$, but this is never observable — the fundamental problem of causal inference.
+
+The **Average Treatment Effect (ATE)** is $\text{ATE} = E[Y(1) - Y(0)]$: the average causal effect across the entire population. The **Average Treatment Effect on the Treated (ATT)** is $\text{ATT} = E[Y(1) - Y(0) | T=1]$: the average effect among units that actually received treatment. These estimands differ when treatment assignment is non-random and when the effect is heterogeneous. The ATT is often more policy-relevant — if we are evaluating a job training program for participants, we care about the effect on those who actually enrolled, not on the full population including those who never would have enrolled.
+
+The identifying assumption for ATE from observational data is **strong ignorability**: conditional on observed covariates $X$, treatment assignment is independent of potential outcomes, $\{Y(0), Y(1)\} \perp T | X$. This assumption is untestable from data alone and requires substantive justification.
+
+## DAG Theory: d-Separation, Backdoor Criterion, and Collider Bias
+
+A **directed acyclic graph (DAG)** represents causal assumptions as a directed graph with no cycles. Each directed edge $A \to B$ means "A causes B." DAGs provide a language for reasoning about conditional independence: two variables are **d-separated** by a set of variables $Z$ if every path between them is blocked by $Z$. Blocking means either conditioning on a non-collider on the path (thereby closing a "backdoor" channel of association) or *not* conditioning on a collider (which, if conditioned upon, *opens* a spurious association).
+
+The **backdoor criterion** (Pearl, 1995) says: to identify the causal effect of $X$ on $Y$, find a set $Z$ of variables that blocks all backdoor paths from $X$ to $Y$ (paths that enter $X$ via an arrow pointing *into* $X$) without blocking any front-door path (path flowing through $X$'s causal descendants). If such a set exists, the causal effect is identified by regressing $Y$ on $X$ conditional on $Z$.
+
+**Collider bias** is among the most insidious threats to causal inference. A **collider** is a variable with two arrows pointing *into* it ($A \to C \leftarrow B$). Conditioning on a collider opens a spurious association between $A$ and $B$ even if they are causally unrelated. Classic examples: conditioning on hospitalization (collider of disease severity and risk behavior) creates a spurious negative correlation between disease severity and risk behavior — the "protective patient" paradox. In survey research, conditioning on "respondents who answered the question" induces collider bias whenever missingness is caused by two variables of interest.
+
+## Working Code: Media → Participation DAG
+
+```{r dag-plot, fig.width=9, fig.height=7}
+dag <- dagify(
+  participation ~ media + interest + age + education,
+  interest      ~ media + age + education,
+  media         ~ age + education,
+  exposure = "media",
+  outcome  = "participation",
+  labels   = c(
+    participation = "Political Participation",
+    media         = "Media Use",
+    interest      = "Political Interest",
+    age           = "Age",
+    education     = "Education"
+  )
+)
+
+ggdag_adjustment_set(dag, text = FALSE, use_labels = "label",
+                      shadow = TRUE) +
+  theme_dag() +
+  labs(title    = "Minimal Adjustment Set for Media → Participation",
+       subtitle = "Adjustment set blocks all backdoor paths without blocking front-door paths",
+       caption  = "Green nodes = adjustment set; shaded paths = blocked")
+```
+
+```{r dag-paths}
+# Show all paths and identify colliders
+cat("Paths from media to participation:\n")
+print(paths(dag, from = "media", to = "participation"))
+
+cat("\nAdjustment sets:\n")
+print(adjustmentSets(dag, exposure = "media", outcome = "participation"))
+
+cat("\nInstrumental variables for media:\n")
+print(instrumentalVariables(dag, exposure = "media", outcome = "participation"))
+```
+
+The DAG reveals that `interest` is a **mediator** on the path `media → interest → participation` — conditioning on it would block a causal front-door path and bias the total effect estimate. The minimal adjustment set for the total effect of media on participation consists of `{age, education}`, which blocks the two backdoor paths (`media ← age → participation` and `media ← education → participation`) without touching the mediating path.
+
+## The Estimand–Estimator Distinction
+
+Lundberg, Johnson, & Stewart (2021, doi:10.1177/00031224211004187) argue that much quantitative social science conflates the **estimand** (the quantity we want to know) with the **estimator** (the statistical procedure we use to approximate it). This conflation leads to interpretive error: a regression coefficient is not, by itself, a causal effect — it is a statistical summary of a conditional association that may or may not equal the causal estimand depending on the identifying assumptions invoked.
+
+The discipline requires three steps: (1) define the *target population* (the units to which inference is intended); (2) define the *estimand* precisely (e.g., the ATT among voters in the 2024 election, not "the effect of media on participation in general"); (3) then choose an *estimator* whose identifying assumptions are defensible given the study design. Skipping step 2 — running a regression and labeling its coefficient "the effect" — is the norm, but it is epistemologically incoherent.
+
+---
+
+# Part 2: Full SEM with PoliticalDemocracy
+
+## Data Exploration
+
+```{r pol-dem-data}
+data(PoliticalDemocracy, package = "lavaan")
+glimpse(PoliticalDemocracy)
+
+PoliticalDemocracy %>%
+  summarise(across(everything(), list(mean = mean, sd = sd), .names = "{.col}_{.fn}")) %>%
+  pivot_longer(everything(), names_to = c("variable", "stat"), names_sep = "_") %>%
+  pivot_wider(names_from = stat, values_from = value) %>%
+  mutate(across(c(mean, sd), ~ round(., 2))) %>%
+  kbl(caption = "PoliticalDemocracy Dataset: Descriptive Statistics") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+The dataset contains 75 developing countries measured on industrialization in 1960 (x1-x3) and political democracy in 1960 (y1-y4) and 1965 (y5-y8). The structural question is whether industrialization in 1960 predicts democracy in 1960 and whether earlier democracy predicts later democracy, net of industrialization.
+
+## Full SEM Specification
+
+```{r pol-sem}
+pol_model <- '
+  # Measurement model
+  ind60 =~ x1 + x2 + x3
+  dem60 =~ y1 + y2 + y3 + y4
+  dem65 =~ y5 + y6 + y7 + y8
+
+  # Correlated residuals (required for identification -- substantively motivated)
+  # y1/y5, y2/y6, y3/y7, y4/y8 measure the same construct at two time points
+  # Their residuals share variance not captured by the common factor
+  y1 ~~ y5
+  y2 ~~ y6
+  y3 ~~ y7
+  y4 ~~ y8
+
+  # Structural model
+  dem60 ~ ind60
+  dem65 ~ ind60 + dem60
+'
+
+fit_pol <- sem(pol_model, data = PoliticalDemocracy, estimator = "ML")
+summary(fit_pol, fit.measures = TRUE, standardized = TRUE)
+```
+
+### Why Correlated Residuals Are Substantively Motivated
+
+The correlated residuals between y1/y5, y2/y6, y3/y7, and y4/y8 are not a modeling trick — they reflect a genuine feature of the data-generating process. Each pair consists of the same indicator measured at two time points (1960 and 1965). Any systematic idiosyncrasy in how that particular indicator was constructed, coded, or measured will affect both time points. For example, if the "freedom of the press" indicator (y2/y6) is subject to a measurement bias in a particular source (say, a regional news agency's coding conventions), this bias will affect both y2 and y6, inducing a correlation between their residuals that cannot be explained by the common democracy factor. Not including these correlated residuals would force that shared indicator-specific variance into the factor itself, distorting the factor loadings and creating misleading structural paths.
+
+### Fit and Parameter Tables
+
+```{r pol-fit-table}
+pol_fit_vals <- fitMeasures(fit_pol,
+                              c("chisq", "df", "pvalue",
+                                "cfi", "tli", "rmsea",
+                                "rmsea.ci.lower", "rmsea.ci.upper", "srmr"))
+
+tibble(
+  Index         = c("Chi-square", "df", "p-value", "CFI", "TLI",
+                     "RMSEA", "RMSEA 90% CI", "SRMR"),
+  `Value`       = c(
+    round(pol_fit_vals["chisq"], 2),
+    round(pol_fit_vals["df"], 0),
+    format.pval(pol_fit_vals["pvalue"], digits = 3),
+    round(pol_fit_vals["cfi"], 3),
+    round(pol_fit_vals["tli"], 3),
+    round(pol_fit_vals["rmsea"], 3),
+    sprintf("[%.3f, %.3f]", pol_fit_vals["rmsea.ci.lower"],
+            pol_fit_vals["rmsea.ci.upper"]),
+    round(pol_fit_vals["srmr"], 3)
+  ),
+  `Benchmark` = c("—", "—", "> 0.05 = good fit", "≥ 0.95",
+                   "≥ 0.95", "≤ 0.06", "Upper ≤ 0.08", "≤ 0.08")
+) %>%
+  kbl(caption = "PoliticalDemocracy SEM: Fit Indices") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+```{r pol-params}
+parameterEstimates(fit_pol, standardized = TRUE) %>%
+  filter(op %in% c("~", "=~")) %>%
+  dplyr::select(lhs, op, rhs, est, se, z, pvalue, std.all) %>%
+  mutate(across(c(est, se, z, std.all), ~ round(., 3)),
+         pvalue = round(pvalue, 4)) %>%
+  kbl(caption = "PoliticalDemocracy SEM: Parameter Estimates (standardized)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+### Path Diagram
+
+```{r pol-sempath, fig.width=10, fig.height=8}
+semPaths(fit_pol,
+         layout        = "tree2",
+         what          = "std",
+         edge.label.cex = 0.7,
+         fade          = FALSE,
+         residuals     = TRUE,
+         intercepts    = FALSE,
+         nCharNodes    = 5,
+         style         = "lisrel",
+         title         = TRUE)
+title("PoliticalDemocracy SEM — Standardized Solution", cex.main = 1.2)
+```
+
+### Model Comparison: With and Without dem60→dem65
+
+```{r pol-model-compare}
+# Restricted model: remove the dem60 → dem65 path
+pol_model_restricted <- '
+  ind60 =~ x1 + x2 + x3
+  dem60 =~ y1 + y2 + y3 + y4
+  dem65 =~ y5 + y6 + y7 + y8
+  y1 ~~ y5
+  y2 ~~ y6
+  y3 ~~ y7
+  y4 ~~ y8
+  dem60 ~ ind60
+  dem65 ~ ind60
+  # NOTE: dem65 ~ dem60 is removed here
+'
+
+fit_pol_restricted <- sem(pol_model_restricted,
+                           data      = PoliticalDemocracy,
+                           estimator = "ML")
+
+# Use lavTestLRT() -- never anova() on lavaan objects
+lavTestLRT(fit_pol_restricted, fit_pol)
+```
+
+The LRT tests whether constraining the `dem60 → dem65` path to zero significantly worsens fit. If the chi-square difference is significant (p < 0.05), the lagged democracy path carries unique predictive information: early democracy predicts later democracy *over and above* industrialization's direct effect. This is the temporal stability of democratic institutions.
+
+---
+
+# Part 3: Mediation Analysis
+
+## The Causal Mediation Framework
+
+Mediation analysis examines whether the effect of $X$ on $Y$ operates through an intermediate variable $M$. The Baron-Kenny (1986) procedure — regress $Y$ on $X$, regress $M$ on $X$, regress $Y$ on both $X$ and $M$, test the product $a \times b$ — has two major problems. First, it assumes no unmeasured $X$-$Y$ confounders and no unmeasured $M$-$Y$ confounders, but more importantly, no $X$-$M$ interaction (treatment-by-mediator interaction), which is required for the decomposition of total effect into indirect and direct to be valid. Second, for binary outcomes or non-linear models, the indirect effect $a \times b$ does not equal the difference in total and direct effects.
+
+The potential outcomes approach (Imai et al., 2010, doi:10.1214/10-STS321) defines mediation effects as contrasts of potential outcomes indexed by both treatment and mediator potential values. The **Average Causal Mediation Effect (ACME)** is the effect of the mediator on the outcome when treatment is held fixed: $\text{ACME}(t) = E[Y(t, M(1)) - Y(t, M(0))]$. The **Average Direct Effect (ADE)** is the effect of treatment holding the mediator fixed at its natural value under control: $\text{ADE}(t) = E[Y(1, M(t)) - Y(0, M(t))]$. These are identified under the sequential ignorability assumption: conditional on observed pre-treatment covariates, treatment is ignorable for both the outcome and the mediator, and the mediator is ignorable for the outcome conditional on treatment and pre-treatment covariates.
+
+## Mediation: Education → Political Interest → Participation
+
+```{r mediation-sim}
+set.seed(42)
+n_med <- 300
+
+med_data <- tibble(
+  education          = rnorm(n_med, 14, 2.5),            # years of education
+  political_interest = 1.2 + 0.35*education + rnorm(n_med, 0, 1.5),   # mediator
+  participation      = -1.5 + 0.15*education +            # direct effect
+                       0.45*political_interest +           # mediated path
+                       rnorm(n_med, 0, 1.8)               # error
+)
+
+# Mediator model (M ~ X)
+model_m <- lm(political_interest ~ education, data = med_data)
+
+# Outcome model (Y ~ X + M)
+model_y <- lm(participation ~ education + political_interest, data = med_data)
+
+cat("Mediator model:\n")
+coeftest(model_m)
+
+cat("\nOutcome model:\n")
+coeftest(model_y)
+```
+
+```{r mediation-analysis, eval=FALSE}
+# Full causal mediation using the mediation package
+# NOTE: bootstrap (sims=1000) takes ~45 seconds -- set eval=FALSE for compilation
+# Use se="robust" for a fast non-bootstrap run below
+set.seed(42)
+med_out <- mediate(
+  model.m   = model_m,
+  model.y   = model_y,
+  treat     = "education",
+  mediator  = "political_interest",
+  boot      = TRUE,
+  sims      = 1000,
+  conf.level = 0.95
+)
+summary(med_out)
+```
+
+```{r mediation-robust}
+# Fast version for live rendering: quasi-Bayesian approximation (no bootstrap)
+set.seed(42)
+med_out_robust <- mediate(
+  model.m   = model_m,
+  model.y   = model_y,
+  treat     = "education",
+  mediator  = "political_interest",
+  boot      = FALSE,
+  sims      = 500,
+  conf.level = 0.95
+)
+summary(med_out_robust)
+```
+
+```{r mediation-results}
+# Extract and display key quantities
+med_summary <- summary(med_out_robust)
+
+tibble(
+  Effect             = c("ACME (Average Causal Mediation Effect)",
+                          "ADE (Average Direct Effect)",
+                          "Total Effect",
+                          "Proportion Mediated"),
+  Estimate           = round(c(med_summary$d0,
+                                med_summary$z0,
+                                med_summary$tau.coef,
+                                med_summary$n0), 3),
+  `95% CI Lower`     = round(c(med_summary$d0.ci[1],
+                                med_summary$z0.ci[1],
+                                med_summary$tau.ci[1],
+                                med_summary$n0.ci[1]), 3),
+  `95% CI Upper`     = round(c(med_summary$d0.ci[2],
+                                med_summary$z0.ci[2],
+                                med_summary$tau.ci[2],
+                                med_summary$n0.ci[2]), 3),
+  `p-value`          = round(c(med_summary$d0.p,
+                                med_summary$z0.p,
+                                med_summary$tau.p,
+                                med_summary$n0.p), 4)
+) %>%
+  kbl(caption = "Causal Mediation Analysis: Education → Political Interest → Participation") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+**Interpretation**: The ACME represents the portion of education's effect on participation that operates through political interest. If significant, this confirms that education increases participation partly by increasing interest in politics. The proportion mediated indicates what fraction of the total effect flows through the mediator.
+
+## Sensitivity Analysis
+
+The sequential ignorability assumption — that the mediator is unconfounded conditional on treatment and observed covariates — is untestable. The `medsens()` function computes a sensitivity parameter $\rho$ (the correlation between the error terms in the mediator and outcome models) and asks: how large would $\rho$ need to be for the ACME to be zero?
+
+```{r sensitivity, eval=FALSE}
+# Sensitivity analysis -- eval=FALSE (computational)
+set.seed(42)
+sens_out <- medsens(med_out_robust, rho.by = 0.05, effect.type = "indirect")
+plot(sens_out, main = "Sensitivity Analysis: Robustness of ACME to Unmeasured Confounding")
+# If ACME = 0 requires |rho| > 0.2, the result is relatively robust
+# If it requires |rho| > 0.5, the result is very robust
+```
+
+---
+
+# Part 4: Moderation and Moderated Mediation
+
+## Conceptual Framework
+
+Moderated mediation occurs when the indirect effect of $X$ on $Y$ through $M$ differs in magnitude across levels of a moderator $Z$. The question is not just "does $M$ mediate $X \to Y$?" but "for whom, and under what conditions?" This design combines the logic of mediation (identifying the mechanism) with the logic of moderation (identifying boundary conditions).
+
+A treatment effect that is strong for high-$Z$ individuals but weak for low-$Z$ individuals — and that operates through $M$ for high-$Z$ but directly for low-$Z$ — is a classic pattern of moderated mediation. It is formally represented as an interaction between $Z$ and the mediating path, requiring an interaction term in both the $M$-equation and the $Y$-equation.
+
+## Simulation and Analysis
+
+```{r modmed-sim}
+set.seed(42)
+n_mm <- 400
+
+modmed_data <- tibble(
+  W = rbinom(n_mm, 1, 0.5),          # binary treatment
+  Z = rbinom(n_mm, 1, 0.5),          # binary moderator
+  M = 0.4*W + 0.3*Z + 0.5*W*Z +     # moderator affects mediating path
+      rnorm(n_mm, 0, 1),              # mediator
+  Y = 0.5*M + 0.3*W + 0.2*Z +        # outcome
+      0.4*W*Z +                        # moderation of direct effect
+      rnorm(n_mm, 0, 1)               # error
+)
+```
+
+```{r modmed-interaction}
+# Full interaction model
+int_model <- lm(Y ~ W * Z + M * Z, data = modmed_data)
+summary(int_model)
+```
+
+```{r simple-slopes}
+# Simple slopes: effect of W on Y at Z=0 and Z=1, controlling for M
+# At Z=0: coefficient on W = beta_W
+# At Z=1: coefficient on W = beta_W + beta_W:Z
+beta_W   <- coef(int_model)["W"]
+beta_WZ  <- coef(int_model)["W:Z"]
+
+simple_slope_Z0 <- beta_W
+simple_slope_Z1 <- beta_W + beta_WZ
+
+cat(sprintf("Simple slope of W on Y at Z=0: %.3f\n", simple_slope_Z0))
+cat(sprintf("Simple slope of W on Y at Z=1: %.3f\n", simple_slope_Z1))
+cat(sprintf("Difference in slopes: %.3f\n", simple_slope_Z1 - simple_slope_Z0))
+```
+
+```{r slopes-visualization}
+modmed_data %>%
+  mutate(Z_label = factor(Z, labels = c("Z = 0 (Control)", "Z = 1 (Moderator)"))) %>%
+  ggplot(aes(x = M, y = Y, color = factor(W))) +
+  geom_point(alpha = 0.4, size = 1.5) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.2) +
+  facet_wrap(~ Z_label) +
+  scale_color_manual(values = c("#2166AC", "#D6604D"),
+                      labels = c("W=0 (Control)", "W=1 (Treated)")) +
+  labs(title    = "Moderated Mediation: Effect of W on Y through M, by Z",
+       x        = "Mediator (M)",
+       y        = "Outcome (Y)",
+       color    = "Treatment",
+       caption  = "Lines show lm fit per treatment group within each moderator level") +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "bottom")
+```
+
+**Johnson-Neyman technique**: For continuous moderators, the Johnson-Neyman (JN) technique identifies the range of $Z$ values for which the focal effect of $W$ on $Y$ is statistically significant. Rather than testing at arbitrary low/medium/high values of $Z$, JN computes the exact boundaries of statistical significance. Conceptually, it solves for the moderator value $Z^*$ at which the 95% CI of the conditional effect $(\hat{\beta}_W + \hat{\beta}_{WZ} \cdot Z^*)$ just includes zero. Any $Z$ value outside $[Z^*_{low}, Z^*_{high}]$ produces a significant effect; within this region, the effect is not distinguishable from zero. With a binary moderator (as in our simulation), simple slopes at $Z=0$ and $Z=1$ are sufficient and JN is unnecessary.
+
+---
+
+# Part 5: Multi-Group SEM
+
+## When Is Multi-Group SEM Needed?
+
+Cross-group comparison of latent means (e.g., "Are German citizens more politically efficacious than French citizens?") requires that the measurement instrument functions equivalently in both groups. If loadings, intercepts, or residual variances differ across groups, the latent means are not on a common scale and their comparison is uninterpretable. Multi-group SEM provides the formal framework for testing this equivalence sequentially.
+
+```{r multigroup-data}
+# Load bfi and apply reverse-scoring (same as Module 3)
+data(bfi, package = "psych")
+
+bfi_mg <- bfi %>%
+  mutate(A1 = 7 - A1, E1 = 7 - E1, E2 = 7 - E2) %>%
+  na.omit() %>%
+  filter(gender %in% 1:2) %>%
+  mutate(gender = factor(gender, labels = c("male", "female")))
+
+cat(sprintf("Sample sizes by gender:\n"))
+table(bfi_mg$gender)
+```
+
+```{r multigroup-cfa}
+# Simple 2-factor model (Agreeableness + Neuroticism only, for brevity)
+mg_model <- '
+  Agreeableness =~ A1 + A2 + A3 + A4 + A5
+  Neuroticism   =~ N1 + N2 + N3 + N4 + N5
+'
+
+# Configural: same structure, all parameters free across groups
+fit_config_mg <- cfa(mg_model, data = bfi_mg, group = "gender",
+                      estimator = "MLR")
+
+# Metric: constrain loadings to be equal across groups
+fit_metric_mg <- cfa(mg_model, data = bfi_mg, group = "gender",
+                      group.equal = "loadings", estimator = "MLR")
+
+# Likelihood ratio test via lavTestLRT() -- never anova()
+lavTestLRT(fit_config_mg, fit_metric_mg)
+```
+
+```{r multigroup-cfi}
+# Compute ΔCFI manually
+cfi_config_mg <- fitMeasures(fit_config_mg, "cfi.robust")
+cfi_metric_mg <- fitMeasures(fit_metric_mg, "cfi.robust")
+delta_cfi_mg  <- cfi_config_mg - cfi_metric_mg
+
+tibble(
+  Model     = c("Configural", "Metric (equal loadings)"),
+  CFI       = round(c(cfi_config_mg, cfi_metric_mg), 3),
+  RMSEA     = round(fitMeasures(fit_config_mg, "rmsea.robust"),
+                     3) %>% c(round(fitMeasures(fit_metric_mg, "rmsea.robust"), 3)),
+  `ΔCFI`    = c("—", round(delta_cfi_mg, 4)),
+  `Non-invariant?` = c("—", ifelse(delta_cfi_mg > 0.01,
+                                     "YES (ΔCFI > 0.01)", "no"))
+) %>%
+  kbl(caption = "Multi-Group CFA: Metric Invariance Test (Agreeableness + Neuroticism by Gender)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+**Interpretation**: If metric invariance holds (ΔCFI ≤ 0.01 and non-significant LRT), the factor loadings for Agreeableness and Neuroticism items are equal for men and women. This means the items relate to the latent traits in the same way across gender, validating the use of these items for cross-gender comparisons of the factors themselves. Neuroticism loadings are generally highly invariant across gender in large samples; Agreeableness shows occasional partial non-invariance, typically in items with evaluative content that may be interpreted differently by men and women.
+
+---
+
+# Part 6: Latent Growth Curve Models
+
+## Conceptual Overview
+
+A latent growth curve model (LGCM) represents change over time using two latent variables: an **intercept factor** (individuals' baseline level, captured by fixing all loadings to 1) and a **slope factor** (individuals' rate of change, captured by loadings equal to the time scores 0, 1, 2, 3, ...). The mean of the slope factor is the average growth rate in the population. The variance of the slope factor captures individual differences in growth — if it is significantly greater than zero, people are growing at different rates, and predictors of slope variance can be sought. The covariance between intercept and slope indicates whether people who start higher grow faster or slower.
+
+## Simulation
+
+```{r lgcm-sim}
+set.seed(42)
+n <- 200
+
+lgcm_data <- tibble(
+  id    = 1:n,
+  group = rep(c("fast", "slow"), each = n / 2),
+  t1    = rnorm(n, 5, 1),
+  t2    = t1 + rnorm(n, ifelse(group == "fast", 0.8, 0.3), 0.5),
+  t3    = t2 + rnorm(n, ifelse(group == "fast", 0.8, 0.3), 0.5),
+  t4    = t3 + rnorm(n, ifelse(group == "fast", 0.8, 0.3), 0.5)
+)
+
+# Visualize growth trajectories
+lgcm_data %>%
+  slice_sample(n = 40) %>%   # show a random subsample of 40 trajectories
+  pivot_longer(t1:t4, names_to = "time", values_to = "score") %>%
+  mutate(time_num = as.integer(str_remove(time, "t"))) %>%
+  ggplot(aes(x = time_num, y = score, group = id, color = group)) +
+  geom_line(linewidth = 0.5, alpha = 0.6) +
+  stat_summary(aes(group = group), fun = mean, geom = "line",
+               linewidth = 1.8) +
+  scale_color_manual(values = c(fast = "#D6604D", slow = "#2166AC")) +
+  labs(title    = "Latent Growth Curve Simulation: Fast vs. Slow Growers",
+       subtitle = "Thin lines = individual trajectories; thick lines = group means",
+       x        = "Time Point",
+       y        = "Score",
+       color    = "Growth Group") +
+  theme_minimal(base_size = 13)
+```
+
+```{r lgcm-model}
+lgcm_model <- '
+  intercept =~ 1*t1 + 1*t2 + 1*t3 + 1*t4
+  slope     =~ 0*t1 + 1*t2 + 2*t3 + 3*t4
+  intercept ~~ slope
+'
+
+fit_lgcm <- growth(lgcm_model, data = lgcm_data)
+summary(fit_lgcm, fit.measures = TRUE)
+```
+
+```{r lgcm-interpretation}
+lgcm_params <- parameterEstimates(fit_lgcm)
+
+# Extract key quantities
+mean_intercept <- lgcm_params %>%
+  filter(lhs == "intercept", op == "~1") %>%
+  pull(est) %>% round(3)
+
+mean_slope <- lgcm_params %>%
+  filter(lhs == "slope", op == "~1") %>%
+  pull(est) %>% round(3)
+
+var_slope <- lgcm_params %>%
+  filter(lhs == "slope", op == "~~", rhs == "slope") %>%
+  pull(est) %>% round(3)
+
+cov_int_slope <- lgcm_params %>%
+  filter(lhs == "intercept", op == "~~", rhs == "slope") %>%
+  pull(est) %>% round(3)
+
+tibble(
+  Parameter               = c("Mean intercept", "Mean slope",
+                                "Variance of slope (individual growth differences)",
+                                "Covariance intercept-slope"),
+  Estimate                = c(mean_intercept, mean_slope, var_slope, cov_int_slope),
+  Interpretation          = c(
+    sprintf("Average score at T1 ≈ %.2f", mean_intercept),
+    sprintf("Average growth per time unit ≈ %.2f", mean_slope),
+    ifelse(var_slope > 0.05,
+           "Significant individual differences in growth rate",
+           "Little variation in growth rates across individuals"),
+    ifelse(cov_int_slope > 0, "Higher baseline → faster growth",
+           "Higher baseline → slower growth")
+  )
+) %>%
+  kbl(caption = "LGCM Parameter Interpretation") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+The mean slope captures the average growth in the population — a weighted average of the fast (0.8/time) and slow (0.3/time) groups' growth rates. The slope variance is large and significant, reflecting real individual differences in growth. A next step would be to regress the slope factor on `group` (a time-invariant predictor) to ask whether the "fast" group has a significantly steeper slope — the LGCM analog of a group × time interaction in ANOVA.
+
+---
+
+# Part 7: Cross-Lagged Panel Model
+
+## Conceptual Overview
+
+The cross-lagged panel model (CLPM) addresses reciprocal causation between two variables measured at multiple time points. The question "does media use cause political participation, or does participation cause media use, or both?" cannot be answered with cross-sectional data. The CLPM uses temporal precedence: if media use at T1 predicts participation at T2 *after controlling for participation at T1* (its own autoregression), this provides evidence for a causal effect in the media → participation direction.
+
+## Simulation
+
+```{r clpm-sim}
+set.seed(42)
+n <- 300
+
+clpm_data <- tibble(
+  media1 = rnorm(n, 3, 1),
+  part1  = rnorm(n, 3, 1),
+  media2 = 0.5 * media1 + 0.2 * part1 + rnorm(n, 0, 0.8),
+  part2  = 0.3 * media1 + 0.6 * part1 + rnorm(n, 0, 0.8),  # true cross-lag: media → part
+  media3 = 0.5 * media2 + 0.1 * part2 + rnorm(n, 0, 0.8),
+  part3  = 0.3 * media2 + 0.6 * part2 + rnorm(n, 0, 0.8)
+)
+```
+
+```{r clpm-model}
+clpm_model <- '
+  # Autoregressions (stability of each variable over time)
+  media2 ~ media1
+  media3 ~ media2
+  part2  ~ part1
+  part3  ~ part2
+  # Cross-lagged paths
+  part2  ~ media1   # media at T1 predicts participation at T2
+  part3  ~ media2   # media at T2 predicts participation at T3
+  media2 ~ part1    # participation at T1 predicts media at T2
+  media3 ~ part2    # participation at T2 predicts media at T3
+  # Covariances at T1 (correlation between starting values)
+  media1 ~~ part1
+'
+
+fit_clpm <- sem(clpm_model, data = clpm_data)
+summary(fit_clpm, standardized = TRUE)
+```
+
+```{r clpm-paths}
+clpm_params <- parameterEstimates(fit_clpm, standardized = TRUE)
+
+# Extract cross-lagged paths
+cross_paths <- clpm_params %>%
+  filter(op == "~") %>%
+  filter((lhs %in% c("part2", "part3") & rhs %in% c("media1", "media2")) |
+         (lhs %in% c("media2", "media3") & rhs %in% c("part1", "part2"))) %>%
+  dplyr::select(lhs, op, rhs, est, se, pvalue, std.all) %>%
+  mutate(
+    Direction = case_when(
+      lhs %in% c("part2", "part3") & rhs %in% c("media1", "media2") ~ "Media → Participation",
+      TRUE ~ "Participation → Media"
+    ),
+    across(c(est, se, std.all), ~ round(., 3)),
+    pvalue = round(pvalue, 4)
+  )
+
+cross_paths %>%
+  kbl(caption = "Cross-Lagged Panel Model: Cross-Lagged Path Coefficients") %>%
+  kable_styling(bootstrap_options = c("striped", "hover")) %>%
+  group_rows("Media → Participation", 1, 2) %>%
+  group_rows("Participation → Media", 3, 4)
+```
+
+**Interpretation**: The media → participation cross-lagged path (standardized ≈ 0.30) is larger than the participation → media path (standardized ≈ 0.10), consistent with the data-generating process we specified. This supports the hypothesis that media use temporally precedes and predicts political participation, beyond participation's own stability over time.
+
+**Important limitation**: Hamaker et al. (2015, doi:10.1037/a0038889) showed that the standard CLPM confounds within-person dynamics (how deviations from your own baseline predict future deviations) with between-person differences (people who use media more than others also participate more). The **Random Intercept Cross-Lagged Panel Model (RI-CLPM)** adds person-specific random intercepts to separate these two sources of variance. The `lavaan` syntax adds:
+
+```r
+# RI-CLPM extension (conceptual -- requires 3+ waves)
+RI_media  =~ 1*media1 + 1*media2 + 1*media3
+RI_part   =~ 1*part1  + 1*part2  + 1*part3
+# Cross-lags are then within-person deviations
+```
+
+---
+
+# Part 8: Quasi-Experimental Causal Inference
+
+## Difference-in-Differences (DiD)
+
+### Simulation
+
+```{r did-sim}
+set.seed(42)
+n_did <- 400
+
+did_data <- tibble(
+  id      = 1:n_did,
+  treated = rep(c(0, 1), each = n_did / 2),
+  pre_y   = rnorm(n_did, 5 + 0.5 * treated, 1.2),   # parallel trends: same mean slope
+  post_y  = pre_y + rnorm(n_did, 1.5 * treated + 0.8, 1.0)  # ATT = 1.5
+) %>%
+  pivot_longer(c(pre_y, post_y),
+               names_to  = "period",
+               values_to = "y") %>%
+  mutate(
+    time    = as.integer(period == "post_y"),
+    treated = as.integer(treated)
+  )
+```
+
+```{r did-model}
+# OLS DiD estimator
+did_fit <- lm(y ~ time * treated, data = did_data)
+summary(did_fit)
+
+did_coef <- coef(did_fit)
+cat(sprintf("\nDiD Estimate (interaction): %.3f\nTrue ATT: 1.500\n",
+            did_coef["time:treated"]))
+```
+
+```{r did-plot}
+# Parallel trends visualization
+did_data %>%
+  group_by(treated, time) %>%
+  summarise(mean_y = mean(y), .groups = "drop") %>%
+  mutate(
+    Group  = factor(treated, labels = c("Control", "Treated")),
+    Period = factor(time, labels = c("Pre", "Post"))
+  ) %>%
+  ggplot(aes(x = Period, y = mean_y, group = Group, color = Group)) +
+  geom_point(size = 4) +
+  geom_line(linewidth = 1.5) +
+  scale_color_manual(values = c(Control = "#2166AC", Treated = "#D6604D")) +
+  labs(title    = "Difference-in-Differences: Parallel Trends Plot",
+       subtitle = sprintf("DiD Estimate = %.3f (True ATT = 1.500)",
+                           did_coef["time:treated"]),
+       x        = "Period",
+       y        = "Mean Outcome",
+       color    = "Group") +
+  theme_minimal(base_size = 14) +
+  annotate("text", x = 2.1, y = did_data %>%
+             filter(treated == 1, time == 1) %>% pull(y) %>% mean(),
+            label = "Treated (Post)", hjust = 0, size = 3.5)
+```
+
+```{r did-pretrends, eval=FALSE}
+# Pre-trends placebo test (eval=FALSE -- illustrative code)
+# Create a fake "pre-pre" period to test if parallel trends holds before treatment
+set.seed(42)
+pre_data_placebo <- tibble(
+  id      = 1:(n_did / 2),
+  treated = rep(c(0, 1), each = n_did / 4),
+  pre2    = rnorm(n_did / 2, 4.5 + 0.5 * treated, 1.2),
+  pre1    = pre2 + rnorm(n_did / 2, 0, 0.9)  # no differential pre-trend
+) %>%
+  pivot_longer(c(pre2, pre1), names_to = "period", values_to = "y") %>%
+  mutate(
+    time    = as.integer(period == "pre1"),
+    treated = as.integer(treated)
+  )
+
+placebo_fit <- lm(y ~ time * treated, data = pre_data_placebo)
+cat(sprintf("Pre-trends placebo interaction: %.3f (should be near 0)\n",
+            coef(placebo_fit)["time:treated"]))
+# If near zero: parallel trends assumption is plausible
+```
+
+**Callaway-Sant'Anna (2021)**: When treatment adoption is staggered across time (different units adopt treatment at different periods), the two-way fixed effects DiD estimator is biased because it uses already-treated units as controls. The `did` package in R implements the Callaway-Sant'Anna estimator, which constructs group-time average treatment effects and aggregates them appropriately.
+
+```{r cs-syntax, eval=FALSE}
+# Callaway-Sant'Anna for staggered adoption (eval=FALSE)
+# install.packages("did")
+library(did)
+# cs_out <- att_gt(yname="y", tname="time", idname="id",
+#                  gname="first_treated", data=staggered_data)
+# aggte(cs_out, type="simple")
+```
+
+## Regression Discontinuity (RDD)
+
+```{r rdd-sim}
+set.seed(42)
+n_rdd <- 500
+cutoff <- 40
+
+rdd_data <- tibble(
+  score  = runif(n_rdd, 0, 100),
+  treat  = as.integer(score >= cutoff),
+  y      = 2 + 0.04 * score + 2.5 * treat +   # true RDD effect = 2.5
+            rnorm(n_rdd, 0, 1.5)
+)
+```
+
+```{r rdd-analysis}
+# rdplot: visual inspection of discontinuity
+rdplot(y = rdd_data$y, x = rdd_data$score, c = cutoff,
+       title      = "RDD: Regression Discontinuity Plot",
+       x.label    = "Running Variable (Score)",
+       y.label    = "Outcome (Y)")
+```
+
+```{r rdd-estimate}
+# rdrobust: local polynomial regression with optimal bandwidth selection
+rdd_out <- rdrobust(y = rdd_data$y, x = rdd_data$score, c = cutoff)
+summary(rdd_out)
+
+cat(sprintf("\nConventional RDD estimate: %.3f (True effect: 2.500)\n",
+            rdd_out$coef["Conventional"]))
+cat(sprintf("Robust 95%% CI: [%.3f, %.3f]\n",
+            rdd_out$ci["Robust", 1],
+            rdd_out$ci["Robust", 2]))
+```
+
+**Interpretation**: The conventional estimate recovers the true effect of 2.5 closely. The robust CI uses bias-corrected and robust standard errors (Calonico, Cattaneo & Titiunik, 2014), which account for the bias introduced by the local polynomial estimator and provide valid inference. The optimal bandwidth is chosen by the MSE-optimal procedure: narrow enough to avoid bias from the running variable's nonlinearity, wide enough to include sufficient observations for precision.
+
+## Propensity Score Matching (PSM)
+
+```{r psm-sim}
+set.seed(42)
+n_psm <- 500
+
+psm_data <- tibble(
+  age          = round(rnorm(n_psm, 40, 10)),
+  education    = round(rnorm(n_psm, 14, 2.5)),
+  treatment    = rbinom(n_psm, 1,
+                         plogis(-3 + 0.04 * age + 0.15 * education)),  # confounded
+  y            = 2 + 1.5 * treatment + 0.05 * age + 0.2 * education +  # true effect = 1.5
+                 rnorm(n_psm, 0, 2)
+)
+
+cat(sprintf("Treatment prevalence: %.1f%%\n", mean(psm_data$treatment) * 100))
+```
+
+```{r psm-match}
+# Nearest-neighbor matching on propensity score
+m_out <- matchit(treatment ~ age + education,
+                  data   = psm_data,
+                  method = "nearest",
+                  ratio  = 1)
+summary(m_out, un = FALSE)
+```
+
+```{r psm-effect}
+# Extract matched data and estimate treatment effect
+matched_data <- match.data(m_out)
+psm_fit      <- lm(y ~ treatment + age + education, data = matched_data,
+                    weights = weights)
+coeftest(psm_fit)
+
+cat(sprintf("\nPSM treatment effect estimate: %.3f (True ATT: 1.500)\n",
+            coef(psm_fit)["treatment"]))
+```
+
+## Instrumental Variables (IV)
+
+### Conceptual Framework
+
+IV estimation addresses endogeneity: when the treatment variable is correlated with the error term (i.e., with unmeasured confounders), OLS is biased. Card (1995) used proximity to a college as an instrument for years of education: distance to the nearest college affects how much education someone obtains (relevance condition) but does not directly affect wages except through its effect on education (exclusion restriction). This allows estimation of the Local Average Treatment Effect (LATE) — the effect among "compliers," individuals whose education was affected by college proximity.
+
+An instrument must satisfy two conditions: (1) **Relevance**: $Z$ is correlated with treatment $T$ (testable: F-statistic in the first stage should exceed 10; Stock & Yogo rule-of-thumb); (2) **Exclusion restriction**: $Z$ affects outcome $Y$ only through $T$, not directly (untestable — requires substantive justification).
+
+```{r iv-sim}
+set.seed(42)
+n_iv <- 500
+
+# Confounded: both education and wages affected by ability (unobserved)
+ability           <- rnorm(n_iv)
+distance_college  <- runif(n_iv, 0, 100)   # instrument
+
+education <- 10 + 0.5 * ability - 0.05 * distance_college + rnorm(n_iv)
+wages     <- 2 + 1.5 * education + 0.8 * ability + rnorm(n_iv)  # true effect = 1.5
+
+iv_data <- tibble(wages, education, distance_college, ability)
+```
+
+```{r iv-ols}
+# OLS: biased because ability confounds education-wages relationship
+ols_fit <- lm(wages ~ education, data = iv_data)
+cat(sprintf("OLS estimate (biased): %.3f\n", coef(ols_fit)["education"]))
+cat(sprintf("True effect: 1.500\n\n"))
+```
+
+```{r iv-2sls}
+# 2SLS manually
+# First stage: instrument predicts treatment
+first_stage <- lm(education ~ distance_college, data = iv_data)
+cat("First Stage:\n")
+print(coeftest(first_stage))
+cat(sprintf("\nFirst-stage F-statistic: %.1f (should be > 10 for strong instrument)\n",
+            summary(first_stage)$fstatistic[1]))
+
+# Predicted (instrumented) values of education
+edu_hat <- predict(first_stage)
+
+# Second stage: use instrumented education
+second_stage <- lm(wages ~ edu_hat, data = iv_data)
+cat(sprintf("\n2SLS estimate (instrumented): %.3f\n", coef(second_stage)["edu_hat"]))
+cat(sprintf("True effect: 1.500\n"))
+```
+
+```{r iv-comparison}
+tibble(
+  Estimator      = c("OLS (biased)", "2SLS (IV)", "True Effect"),
+  Estimate       = round(c(coef(ols_fit)["education"],
+                             coef(second_stage)["edu_hat"],
+                             1.5), 3),
+  `Bias`         = round(c(coef(ols_fit)["education"] - 1.5,
+                             coef(second_stage)["edu_hat"] - 1.5,
+                             0), 3),
+  Explanation    = c(
+    "Omits ability → upward bias (higher ability → more edu AND higher wages)",
+    "Uses only exogenous variation in education (via distance) → unbiased LATE",
+    "Known from simulation DGP"
+  )
+) %>%
+  kbl(caption = "IV Estimation: OLS vs. 2SLS Comparison") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+**Why OLS overestimates**: Ability is a positive confounder — people with higher ability acquire more education *and* earn higher wages. OLS attributes some of ability's wage effect to education, inflating the education coefficient. The IV estimator uses only the variation in education induced by college proximity, which is independent of ability (exclusion restriction), and therefore recovers an unbiased estimate of the returns to education.
+
+```{r ivreg-syntax, eval=FALSE}
+# ivreg() from AER package — eval=FALSE
+# install.packages("AER")
+library(AER)
+iv_fit <- ivreg(wages ~ education | distance_college, data = iv_data)
+summary(iv_fit, diagnostics = TRUE)
+# The diagnostics include:
+# - Wu-Hausman test for endogeneity (significant → OLS biased, IV preferred)
+# - Weak instruments test (Sargan/F-statistic)
+```
+
+## Natural Experiments
+
+A natural experiment occurs when an external event — a policy change, a natural disaster, a lottery, a geographic boundary — quasi-randomly assigns treatment in a way the researcher can exploit. The key insight is that the researcher does not run the experiment; society does. The researcher's task is to identify the exogenous shock, define the comparison groups it creates, and argue for the plausibility of the exclusion restriction.
+
+```{r natural-experiments-table}
+tibble(
+  Study                           = c("Oregon Medicaid Lottery (Finkelstein et al. 2012)",
+                                       "Card & Krueger Minimum Wage (1994)",
+                                       "Vietnam Draft Lottery (Angrist 1990)",
+                                       "Flood in Bangladesh (Del Ninno et al. 2001)"),
+  `Exogenous Shock`               = c("Random lottery for Medicaid slots",
+                                       "NJ raised minimum wage; PA did not",
+                                       "Random birth-year lottery for military service",
+                                       "Unexpected catastrophic flood"),
+  Design                          = c("RCT-like (lottery)", "DiD",
+                                       "IV (lottery as instrument)", "DiD"),
+  `Estimand`                      = c("ATE of Medicaid coverage on health/finance",
+                                       "ATT of minimum wage increase on employment",
+                                       "LATE: effect of military service on earnings",
+                                       "ATT of flood exposure on food security"),
+  `Key Validity Threat`           = c("Imperfect compliance (ITT vs. LATE)",
+                                       "Parallel trends between NJ and PA",
+                                       "Draft avoidance behavior (non-compliance)",
+                                       "Non-random flood zone location selection")
+) %>%
+  kbl(caption = "Natural Experiments Gallery: Classic Examples") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  column_spec(1, bold = TRUE, width = "15em")
+```
+
+---
+
+# Disciplinary Perspectives
+
+```{r disciplinary-table}
+tibble(
+  Discipline          = c("Sociology", "Political Science", "Psychology",
+                            "Public Health", "Communication"),
+  `SEM Application`   = c(
+    "Intergenerational mobility: parent education → child education → adult earnings",
+    "Opinion formation: cross-lagged panel, media use → opinion stability over time",
+    "Stress-buffering: social support moderates path from stressor to physiological response",
+    "Social determinants of health: SEM DAG linking SES → neighborhood → chronic disease",
+    "Two-step flow: opinion leaders mediate mass media → mass opinion"
+  ),
+  `Key Model Feature` = c(
+    "Path model with measurement error in each generation's SES",
+    "RI-CLPM separating within- from between-person media-opinion dynamics",
+    "Moderated mediation: stressor × support interaction on health outcomes",
+    "Full SEM combining latent SES with observed health indicators",
+    "Network structure feeds into SEM; influencer centrality as observed variable"
+  ),
+  `Causal Challenge`  = c(
+    "Selection into education (IQ, family culture) — IV or sibling FE needed",
+    "Reverse causation (opinions drive media choices) — CLPM, RI-CLPM",
+    "Endogenous social support (sick people may lose support) — longitudinal design",
+    "Residential sorting (healthier people choose better neighborhoods) — PSM or RDD",
+    "Opinion leader selection (high-interest people become leaders) — IV, natural experiment"
+  )
+) %>%
+  kbl(caption = "SEM and Causal Inference across Disciplines") %>%
+  kable_styling(bootstrap_options = c("striped", "hover")) %>%
+  column_spec(1, bold = TRUE)
+```
+
+---
+
+# Exercises
+
+## Exercise 1: Extend PoliticalDemocracy SEM
+
+Add a direct path from `ind60` to `dem65` (in addition to the existing `ind60 → dem60 → dem65` indirect path). Use `lavTestLRT()` to test whether this additional direct path significantly improves fit. Write 150 words interpreting the result: does industrialization in 1960 have a lasting direct effect on democracy in 1965, or does its effect operate entirely through prior democracy?
+
+**Hint**: Fit the model with and without the direct path, then: `lavTestLRT(fit_without_direct, fit_with_direct)`. A significant LRT means the direct path carries unique variance not captured by the indirect pathway.
+
+```{r ex1-code, eval=FALSE}
+pol_model_direct <- '
+  ind60 =~ x1 + x2 + x3
+  dem60 =~ y1 + y2 + y3 + y4
+  dem65 =~ y5 + y6 + y7 + y8
+  y1 ~~ y5; y2 ~~ y6; y3 ~~ y7; y4 ~~ y8
+  dem60 ~ ind60
+  dem65 ~ ind60 + dem60   # ind60 -> dem65 direct path added
+'
+fit_pol_direct <- sem(pol_model_direct, data = PoliticalDemocracy, estimator = "ML")
+lavTestLRT(fit_pol, fit_pol_direct)
+```
+
+## Exercise 2: DiD Pre-Trends Test
+
+Using the DiD simulation from Part 8, create a fake second pre-period ("pre-pre") for both groups by simulating one additional time point before treatment. Regress outcome on `time * treated` using only the two pre-treatment periods. The interaction should be near zero if parallel trends holds. Report the coefficient and interpret.
+
+**Hint**: Parallel trends is an assumption about what would have happened in the absence of treatment. A placebo test cannot confirm the assumption holds post-treatment, but a significant pre-trend strongly suggests it does not hold at all.
+
+```{r ex2-code, eval=FALSE}
+# Extend the did_data simulation to include a pre-pre period
+set.seed(42)
+n_ex2 <- 400
+placebo_data <- tibble(
+  treated = rep(c(0, 1), each = n_ex2 / 2),
+  pre2 = rnorm(n_ex2, 4 + 0.5 * treated, 1),
+  pre1 = pre2 + rnorm(n_ex2, 0, 0.9)  # no differential trend
+) %>%
+  pivot_longer(c(pre2, pre1), names_to = "period", values_to = "y") %>%
+  mutate(time = as.integer(period == "pre1"), treated = as.integer(treated))
+lm(y ~ time * treated, data = placebo_data) %>% summary()
+```
+
+## Exercise 3: Cross-Lagged Panel Interpretation
+
+Using the CLPM output from Part 7, write **200 words** interpreting the results. Address: (a) which causal direction is stronger (media → participation or participation → media); (b) how the autoregressive coefficients inform us about the stability of each variable; (c) what the finding implies for theories of political communication (e.g., media effects vs. selective exposure); and (d) what the RI-CLPM would change about this interpretation.
+
+**Hint**: The autoregressive coefficient (e.g., `part2 ~ part1`) represents the stability of political participation over time. A high coefficient (~0.6) means that past participation is the strongest predictor of future participation, making it harder for media to exert a visible effect.
+
+## Exercise 4: Sleep Deprivation DAG
+
+Draw a DAG for the following causal question: **does sleep deprivation increase political extremism, mediated by emotional reactivity, and moderated by age?** Use `dagitty` and `ggdag`. Identify: (a) the minimal adjustment set for the total effect of sleep deprivation on extremism; (b) whether emotional reactivity is a mediator or a collider in any path; (c) whether age is a moderator, a confounder, or both.
+
+**Hint**: A variable can be both a moderator and a confounder if it affects both the treatment (sleep deprivation severity may vary with age) and the outcome (age-related changes in prefrontal control affect emotional reactivity). In a DAG, moderation is represented differently from confounding — there is no arrow for the interaction; the moderator simply has edges into the relevant variables.
+
+```{r ex4-code, eval=FALSE}
+sleep_dag <- dagify(
+  extremism    ~ sleep_dep + emotional_react + age + education,
+  emotional_react ~ sleep_dep + age,
+  sleep_dep    ~ age + work_hours,
+  exposure     = "sleep_dep",
+  outcome      = "extremism",
+  latent       = "emotional_react"
+)
+ggdag_adjustment_set(sleep_dag, text = FALSE, use_labels = "label") + theme_dag()
+```
+
+## Exercise 5: Weak Instruments
+
+Run the IV simulation from Part 8 with a *weaker* instrument by changing the coefficient on `distance_college` in the education equation from `-0.05` to `-0.02`. Compare: (a) the first-stage F-statistic; (b) the 2SLS estimate and its standard error; (c) the bias of 2SLS relative to OLS. Write 150 words explaining why a weak instrument causes problems (hint: consider what happens when the first stage has near-zero predictive power and you scale up by a near-zero number).
+
+**Hint**: With a weak instrument, the denominator in the IV formula — the covariance between $Z$ and $T$ — is close to zero. Dividing by a near-zero quantity amplifies any finite-sample noise, making the IV estimator highly variable and potentially more biased than OLS in small samples. The Stock & Yogo (2005) critical values for F-statistics address this.
+
+```{r ex5-code, eval=FALSE}
+set.seed(42)
+n_iv2 <- 500
+ability2          <- rnorm(n_iv2)
+distance_college2 <- runif(n_iv2, 0, 100)
+# WEAKER instrument: coefficient changed from -0.05 to -0.02
+education2 <- 10 + 0.5 * ability2 - 0.02 * distance_college2 + rnorm(n_iv2)
+wages2     <- 2 + 1.5 * education2 + 0.8 * ability2 + rnorm(n_iv2)
+iv_data2   <- tibble(wages2, education2, distance_college2)
+
+fs2   <- lm(education2 ~ distance_college2, data = iv_data2)
+cat(sprintf("Weak instrument F-stat: %.1f\n", summary(fs2)$fstatistic[1]))
+edu_hat2 <- predict(fs2)
+ss2      <- lm(wages2 ~ edu_hat2, data = iv_data2)
+cat(sprintf("2SLS with weak IV: %.3f (SE = %.3f)\n",
+            coef(ss2)["edu_hat2"],
+            sqrt(diag(vcov(ss2)))["edu_hat2"]))
+```
+
+## Exercise 6: Design a Natural Experiment
+
+Design a natural experiment for a causal question in your field of research. In 300 words, specify: (a) the research question and the causal estimand (ATE, ATT, or LATE — and for whom?); (b) the exogenous shock and why it plausibly satisfies the exclusion restriction; (c) the comparison groups and how you would construct the counterfactual; (d) at least two specific threats to internal validity and how you would address them with placebo tests, falsification checks, or robustness analyses.
+
+**Hint**: Good natural experiment designs exploit shocks that are as-good-as-random in their assignment conditional on the research design (e.g., eligibility cutoffs, geographic discontinuities, lottery-based allocation). Identify the "as-if-random" mechanism explicitly, because this is what reviewers will scrutinize most carefully.
+
+---
+
+# Further Reading
+
+- Rosseel, Y. (2012). lavaan: An R Package for Structural Equation Modeling. *Journal of Statistical Software*, 48(2). https://doi.org/10.18637/jss.v048.i02
+- Lundberg, I., Johnson, R., & Stewart, B. M. (2021). What Is Your Estimand? Defining the Target Quantity Connects Statistical Evidence to Theory. *American Sociological Review*, 86(3), 532–565. https://doi.org/10.1177/00031224211004187
+- Rohrer, J. M. (2018). Thinking Clearly About Correlations and Causation. *Advances in Methods and Practices in Psychological Science*, 1(1), 27–42. https://doi.org/10.1177/2515245917745629
+- Imai, K., Keele, L., & Yamamoto, T. (2010). Identification, Inference and Sensitivity Analysis for Causal Mediation Effects. *Statistical Science*, 25(1), 51–71. https://doi.org/10.1214/10-STS321
+- Hamaker, E. L., Kuiper, R. M., & Grasman, R. P. P. P. (2015). A Critique of the Cross-Lagged Panel Model. *Psychological Methods*, 20(1), 102–116. https://doi.org/10.1037/a0038889
+- Hernán, M. A., & Robins, J. M. (2020). *Causal Inference: What If.* Chapman & Hall/CRC. https://www.hsph.harvard.edu/miguel-hernan/causal-inference-book/
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

@@ -1,0 +1,606 @@
+---
+title: "Debugging Exercises"
+subtitle: "Find and Fix the 10 Common R Mistakes"
+output:
+  html_document:
+    toc: true
+    code_folding: show
+    theme: cosmo
+    highlight: tango
+    toc_float: true
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(lavaan)
+library(knitr)
+library(kableExtra)
+
+knitr::opts_chunk$set(
+  echo    = TRUE,
+  message = FALSE,
+  warning = FALSE
+)
+```
+
+---
+
+## How to Use This File
+
+Each section below contains one broken R code chunk. Your task:
+
+1. **Read** the description of what the code is trying to do.
+2. **Run** the broken code and read the error message or warning carefully.
+3. **Identify** the bug — what is wrong, and why does it cause a problem?
+4. **Fix** the code so it runs correctly and produces the intended result.
+5. **Explain** (in a comment) why the bug is methodologically problematic, not just syntactically wrong.
+
+At the bottom of each section, the hint and fix are hidden in a collapsible block. Try to solve each exercise before looking.
+
+---
+
+# Bug 1: anova() on a lavaan Object
+
+**What this code is trying to do:** Compare two nested CFA models — a one-factor trust model and a two-factor model — and determine which fits the data better. The test should account for the scaled chi-square statistics produced by the MLR estimator.
+
+```{r bug-01, eval=FALSE}
+set.seed(42)
+library(lavaan)
+
+# Simulate data
+n <- 400
+df_trust <- data.frame(
+  trust_govt  = sample(1:7, n, replace = TRUE),
+  trust_media = sample(1:7, n, replace = TRUE),
+  trust_sci   = sample(1:7, n, replace = TRUE),
+  trust_inst  = sample(1:7, n, replace = TRUE),
+  confidence  = sample(1:7, n, replace = TRUE),
+  efficacy    = sample(1:7, n, replace = TRUE)
+)
+
+model_1f <- '
+  Trust =~ trust_govt + trust_media + trust_sci + trust_inst + confidence + efficacy
+'
+
+model_2f <- '
+  Institutional =~ trust_govt + trust_media + trust_inst
+  Scientific    =~ trust_sci + confidence + efficacy
+'
+
+fit_1f <- cfa(model_1f, data = df_trust, estimator = "MLR")
+fit_2f <- cfa(model_2f, data = df_trust, estimator = "MLR")
+
+# BUG: This line is wrong.
+anova(fit_1f, fit_2f)
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** The `anova()` function is designed for standard R model objects (`lm`, `glm`, etc.). It does not know how to handle the Satorra-Bentler scaled chi-square statistics that lavaan's MLR estimator produces. When you use `anova()` on lavaan objects, you get either an error or a model comparison that ignores the scaling correction — producing invalid test statistics and incorrect p-values.
+
+**The bug is methodologically dangerous**, not just syntactic: you might get a number back and not realize it is wrong.
+
+**Fix:**
+
+```{r bug-01-fix, eval=FALSE}
+# CORRECT: Use lavTestLRT() for lavaan model comparison.
+# This applies the Satorra-Bentler correction automatically when estimator = "MLR".
+lavTestLRT(fit_1f, fit_2f)
+
+# With method = "satorra.bentler.2010" for best practice:
+lavTestLRT(fit_1f, fit_2f, method = "satorra.bentler.2010")
+```
+
+**Why this matters:** `lavTestLRT()` is the only valid function for comparing nested lavaan models. It handles the scaled chi-square correctly. `anova()` on lavaan objects is always wrong.
+
+</details>
+
+---
+
+# Bug 2: poLCA with 0/1 Coding Instead of 1/2
+
+**What this code is trying to do:** Run a 3-class LCA on four dichotomized political attitude items. Items should indicate low (1) vs. high (2) trust.
+
+```{r bug-02, eval=FALSE}
+set.seed(42)
+library(poLCA)
+
+n <- 300
+lca_df <- data.frame(
+  t_govt  = as.integer(sample(1:7, n, replace = TRUE) > 4),  # BUG
+  t_media = as.integer(sample(1:7, n, replace = TRUE) > 4),  # BUG
+  t_sci   = as.integer(sample(1:7, n, replace = TRUE) > 4),  # BUG
+  t_inst  = as.integer(sample(1:7, n, replace = TRUE) > 4)   # BUG
+)
+
+# This will error or produce garbage.
+lca3 <- poLCA(cbind(t_govt, t_media, t_sci, t_inst) ~ 1,
+              data = lca_df, nclass = 3, nrep = 5, verbose = FALSE)
+print(table(lca3$predclass))
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** `poLCA` requires manifest variables to be coded as **positive integers starting from 1**. A value of `0` is not a valid category code in poLCA — it triggers an error ("error: manifest variables must be of class 'integer' and be greater than zero") or silently produces incorrect class solutions.
+
+When you use `as.integer(x > 4)`, R produces 0 for FALSE and 1 for TRUE. You need 1 for "low" and 2 for "high."
+
+**Fix:**
+
+```{r bug-02-fix, eval=FALSE}
+set.seed(42)
+
+lca_df_fixed <- data.frame(
+  t_govt  = as.integer(sample(1:7, n, replace = TRUE) > 4) + 1L,
+  t_media = as.integer(sample(1:7, n, replace = TRUE) > 4) + 1L,
+  t_sci   = as.integer(sample(1:7, n, replace = TRUE) > 4) + 1L,
+  t_inst  = as.integer(sample(1:7, n, replace = TRUE) > 4) + 1L
+)
+# Values are now 1 (low trust) or 2 (high trust) — valid for poLCA.
+
+lca3_fixed <- poLCA(cbind(t_govt, t_media, t_sci, t_inst) ~ 1,
+                    data = lca_df_fixed, nclass = 3, nrep = 5, verbose = FALSE)
+```
+
+**Why this matters:** Using 0/1 coding in poLCA is one of the most common errors with this package. The error message can be cryptic and the incorrect output (when no error is thrown) looks plausible — making this a dangerous silent failure.
+
+</details>
+
+---
+
+# Bug 3: geom_line(size=) Instead of linewidth=
+
+**What this code is trying to do:** Plot a smoothed trend line for county-level mean trust across counties. The line should have a visible width.
+
+```{r bug-03, eval=FALSE}
+set.seed(42)
+county_data <- tibble(
+  county_id  = 1:20,
+  mean_trust = rnorm(20, 4, 0.5),
+  n          = sample(15:40, 20, replace = TRUE)
+)
+
+# BUG: size= is deprecated in ggplot2 >= 3.4.0 for lines.
+ggplot(county_data, aes(x = county_id, y = mean_trust)) +
+  geom_line(size = 1.5, colour = "steelblue") +
+  geom_point(aes(size = n), alpha = 0.7) +
+  labs(title = "County Trust Gradient",
+       x = "County ID", y = "Mean Trust") +
+  theme_minimal()
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** Since ggplot2 version 3.4.0, the `size` aesthetic has been split into `linewidth` (for lines, ribbons, and line-based geoms) and `size` (for points only). Using `size=` in `geom_line()` still works but generates a deprecation warning. In published analyses and course code, we eliminate all deprecation warnings — they indicate code that will break in future versions.
+
+**Fix:**
+
+```{r bug-03-fix, eval=FALSE}
+ggplot(county_data, aes(x = county_id, y = mean_trust)) +
+  geom_line(linewidth = 1.5, colour = "steelblue") +  # FIXED: linewidth= not size=
+  geom_point(aes(size = n), alpha = 0.7) +
+  labs(title = "County Trust Gradient",
+       x = "County ID", y = "Mean Trust") +
+  theme_minimal()
+```
+
+**Rule to memorize:** In `geom_line()`, `geom_smooth()`, `geom_abline()`, `geom_path()`, and `geom_ribbon()`: use `linewidth=`. In `geom_point()`: use `size=`. Never use `size=` in a line geom.
+
+</details>
+
+---
+
+# Bug 4: Loading Data Before Its Package Is Attached
+
+**What this code is trying to do:** Load the classic Zachary karate club network (a built-in dataset in the `igraphdata` package) and plot it.
+
+```{r bug-04, eval=FALSE}
+library(igraph)
+
+# BUG: igraphdata is not attached, so data(karate) will fail
+# with "object not found" or "no data set 'karate' was found".
+data(karate)
+
+plot(karate,
+     vertex.color = "steelblue",
+     vertex.size  = 12,
+     main         = "Zachary Karate Club Network")
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** The `karate` dataset lives in the `igraphdata` package, not in `igraph` itself. Even though `igraph` is loaded, `data(karate)` will fail unless `igraphdata` is also attached with `library(igraphdata)`. The error message says "no data set 'karate' was found" — read it carefully and look up which package provides the dataset.
+
+This is a common class of errors: confusing which package a function or dataset belongs to. Always check `?karate` or `??karate` to find the package.
+
+**Fix:**
+
+```{r bug-04-fix, eval=FALSE}
+library(igraph)
+library(igraphdata)  # FIXED: load the package that contains the karate dataset
+
+data(karate)
+
+plot(karate,
+     vertex.color = "steelblue",
+     vertex.size  = 12,
+     main         = "Zachary Karate Club Network")
+```
+
+**Why this matters:** Namespace errors are among the most common in R. When you see "object not found" or "no data set was found," the first question to ask is: which package does this come from? Is it loaded?
+
+</details>
+
+---
+
+# Bug 5: Missing set.seed() Before poLCA
+
+**What this code is trying to do:** Fit a 3-class LCA and assign respondents to classes, then use those class assignments in a downstream analysis. The analysis should be reproducible.
+
+```{r bug-05, eval=FALSE}
+library(poLCA)
+
+n <- 300
+df_lca <- data.frame(
+  v1 = sample(1:2, n, replace = TRUE),
+  v2 = sample(1:2, n, replace = TRUE),
+  v3 = sample(1:2, n, replace = TRUE),
+  v4 = sample(1:2, n, replace = TRUE)
+)
+
+# BUG: No set.seed() before poLCA.
+# poLCA uses random starting values; without a seed, class labels
+# and assignments change every run, making the analysis non-reproducible.
+lca_fit <- poLCA(cbind(v1, v2, v3, v4) ~ 1,
+                 data = df_lca, nclass = 3, nrep = 10, verbose = FALSE)
+
+df_lca$class <- lca_fit$predclass
+table(df_lca$class)
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** `poLCA` uses an EM algorithm with random starting values. Without `set.seed()`, the class labels will differ between runs — not just slightly, but potentially reversing which class is "high trust" and which is "low trust." This makes all downstream analyses non-reproducible. Class *labels* in LCA are arbitrary (Class 1 could be relabeled Class 3), so even when the underlying solution is the same, the `predclass` column may assign different numbers across runs.
+
+Additionally, with multiple random starts (`nrep > 1`), the solution that is returned depends on which random start found the global maximum — which changes without a seed.
+
+**Fix:**
+
+```{r bug-05-fix, eval=FALSE}
+set.seed(42)  # FIXED: always set seed immediately before poLCA()
+lca_fit_fixed <- poLCA(cbind(v1, v2, v3, v4) ~ 1,
+                       data = df_lca, nclass = 3, nrep = 10, verbose = FALSE)
+
+df_lca$class <- lca_fit_fixed$predclass
+table(df_lca$class)
+```
+
+**Rule:** Set `set.seed(42)` immediately before *every* stochastic operation — poLCA, multinom, network simulation, train/test splits. "Immediately before" means the line directly above, not at the top of the script (because other stochastic calls between the seed and the operation will change the state).
+
+</details>
+
+---
+
+# Bug 6: top_n() Instead of slice_max()
+
+**What this code is trying to do:** Extract the 10 counties with the highest mean trust scores for a focused analysis. The code uses the deprecated `top_n()` function.
+
+```{r bug-06, eval=FALSE}
+set.seed(42)
+county_df <- tibble(
+  county_id  = 1:100,
+  mean_trust = rnorm(100, 4, 0.8),
+  region     = sample(c("North", "South", "East", "West"), 100, replace = TRUE)
+)
+
+# BUG: top_n() is deprecated since dplyr 1.0.0 and removed in 1.1.0.
+# It also has confusing behavior with ties.
+top10 <- county_df %>%
+  top_n(10, mean_trust)
+
+top10 %>%
+  arrange(desc(mean_trust)) %>%
+  kbl(digits = 3, caption = "Top 10 High-Trust Counties") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** `top_n()` was deprecated in dplyr 1.0.0 and removed in later versions. The error is: "Error: 'top_n' is not an exported object from 'namespace:dplyr'." The replacement is `slice_max()`, which is more explicit about tie-handling and sorting direction. Use `slice_min()` for the bottom values.
+
+**Fix:**
+
+```{r bug-06-fix, eval=FALSE}
+# FIXED: use slice_max() instead of top_n()
+top10_fixed <- county_df %>%
+  slice_max(mean_trust, n = 10)
+
+# For bottom values:
+# bottom10 <- county_df %>% slice_min(mean_trust, n = 10)
+
+top10_fixed %>%
+  arrange(desc(mean_trust)) %>%
+  kbl(digits = 3, caption = "Top 10 High-Trust Counties") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+**Tie handling:** `slice_max(n = 10)` will include ties at the boundary — if the 10th and 11th rows have identical values, you may get 11 rows. Add `with_ties = FALSE` to enforce exactly n rows.
+
+</details>
+
+---
+
+# Bug 7: Hardcoded Absolute Path in source()
+
+**What this code is trying to do:** Source the course utilities file at the beginning of a module. The path should work on any machine.
+
+```{r bug-07, eval=FALSE}
+# BUG: This absolute path works only on one specific computer.
+# It will fail on every other machine — including the grader's.
+source("C:/Users/Yoav/Documents/css-course/scripts/course_utilities.R")
+
+# All subsequent calls to theme_css(), fmt_pval(), etc. will fail on other machines.
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** Absolute paths encode your specific username, operating system, and directory structure. They break for everyone else. This is one of the most common reproducibility failures in academic code. The `here` package solves this by building paths relative to the `.Rproj` file, which is always at the project root regardless of who is running the code or on what machine.
+
+**Fix:**
+
+```{r bug-07-fix, eval=FALSE}
+# FIXED: use here::here() to build a portable path.
+# This resolves to [project_root]/scripts/course_utilities.R on any machine.
+source(here::here("scripts", "course_utilities.R"))
+
+# Requires: the .Rproj file is at the project root AND
+#           the project was opened by clicking the .Rproj file (not a script).
+```
+
+**The here() contract:** `here::here()` finds the project root by looking for an `.Rproj`, `.git`, or `.here` file in the current directory or any parent. Always open RStudio by clicking the `.Rproj` file — never by double-clicking an `.R` or `.Rmd` file.
+
+</details>
+
+---
+
+# Bug 8: CFA on BFI Without Reverse-Scoring
+
+**What this code is trying to do:** Fit a 5-factor CFA on the Big Five Inventory (BFI) using the `psych` package's built-in dataset. Agreeableness item A1 is "Am indifferent to the feelings of others" — it is negatively worded and must be reverse-scored before CFA.
+
+```{r bug-08, eval=FALSE}
+library(psych)
+library(lavaan)
+
+data(bfi)
+
+# BUG: A1, E1, E2, C4, C5, N2, N5, O1, O3, O4 are reverse-worded.
+# Running CFA without reverse-scoring produces a factor structure where
+# A1 loads negatively on Agreeableness — which will cause a Heywood case
+# (negative residual variance) or a factor solution that looks wrong.
+bfi_clean <- bfi %>%
+  select(A1:A5, C1:C5, E1:E5, N1:N5, O1:O5) %>%
+  na.omit()
+
+# BUG: No reverse-scoring applied.
+big5_model <- '
+  Agree   =~ A1 + A2 + A3 + A4 + A5
+  Consc   =~ C1 + C2 + C3 + C4 + C5
+  Extra   =~ E1 + E2 + E3 + E4 + E5
+  Neuro   =~ N1 + N2 + N3 + N4 + N5
+  Open    =~ O1 + O2 + O3 + O4 + O5
+'
+
+fit_wrong <- cfa(big5_model, data = bfi_clean, estimator = "MLR")
+summary(fit_wrong, fit.measures = TRUE, standardized = TRUE)
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** BFI items are scored on a 1–6 scale. Reverse-worded items (A1, E1, E2, C4, C5, N2, N5, O1, O3, O4 in the standard BFI) are phrased in the opposite direction from the construct. Without reverse-scoring, A1 (negatively worded) has a negative factor loading on Agreeableness — meaning higher values on A1 predict *lower* Agreeableness. This produces model misfit, Heywood cases, or a factor structure that contradicts theory.
+
+The formula for reverse-scoring a 1–6 scale item is: `reversed = (max + min) - original = (6 + 1) - x = 7 - x`.
+
+**Fix:**
+
+```{r bug-08-fix, eval=FALSE}
+# FIXED: reverse-score before CFA
+# BFI items to reverse: A1, E1, E2, C4, C5
+# (In psych::bfi, these are the standard reverse-keyed items)
+bfi_clean_rs <- bfi %>%
+  select(A1:A5, C1:C5, E1:E5, N1:N5, O1:O5) %>%
+  na.omit() %>%
+  mutate(
+    A1 = 7 - A1,  # reverse: "indifferent" → "empathetic"
+    E1 = 7 - E1,  # reverse: "don't talk a lot" → "talk a lot"
+    E2 = 7 - E2,  # reverse: "find it difficult to approach others"
+    C4 = 7 - C4,  # reverse: "do things in a half-way manner"
+    C5 = 7 - C5   # reverse: "waste my time"
+  )
+
+fit_correct <- cfa(big5_model, data = bfi_clean_rs, estimator = "MLR")
+summary(fit_correct, fit.measures = TRUE, standardized = TRUE)
+```
+
+**Why this matters:** Failing to reverse-score is one of the most common errors in psychometric analysis. The CFA will run without errors — you will only notice something is wrong if you check the sign of factor loadings. Always check that all loadings on a factor have the same sign before interpreting the model.
+
+</details>
+
+---
+
+# Bug 9: Missing zero.policy=TRUE in Spatial Weights
+
+**What this code is trying to do:** Create a spatial weights matrix from a shapefile of US counties where some counties (e.g., island counties) have no neighbors in the contiguity list. The analysis requires computing a spatial lag variable.
+
+```{r bug-09, eval=FALSE}
+library(spdep)
+library(sf)
+
+# Simulate a simple polygon dataset with one isolated region
+set.seed(42)
+# Create a grid of 5x5 squares (25 "counties")
+grid_sf <- st_make_grid(st_as_sfc(st_bbox(c(xmin=0, ymin=0, xmax=5, ymax=5),
+                                           crs=4326)),
+                         n = c(5,5)) %>%
+  st_sf(county_id = 1:25,
+        trust      = rnorm(25, 4, 0.8))
+
+# Build contiguity neighbors
+nb <- poly2nb(grid_sf, queen = TRUE)
+
+# Artificially introduce an island (county 13 has no neighbors)
+nb[[13]] <- as.integer(integer(0))
+class(nb[[13]]) <- "integer"
+
+# BUG: This will fail with:
+# "Error in nb2listw(nb) : Empty neighbour sets found"
+# when some regions have no neighbors.
+weights <- nb2listw(nb)
+
+# Compute spatial lag
+grid_sf$trust_lag <- lag.listw(weights, grid_sf$trust)
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** When a spatial unit has no neighbors (an "island" in the contiguity graph), `nb2listw()` throws an error by default: "Empty neighbour sets found." This commonly happens with US island counties (e.g., Kalawao County, HI) or with any geographic dataset where some units are geographically isolated. The fix is to add `zero.policy = TRUE` to both `nb2listw()` and `lag.listw()` — this tells spdep to allow regions with no neighbors and assign them a missing spatial lag value.
+
+**Fix:**
+
+```{r bug-09-fix, eval=FALSE}
+# FIXED: add zero.policy = TRUE to handle counties with no neighbors
+weights_fixed <- nb2listw(nb, zero.policy = TRUE)  # allow empty neighbor sets
+
+# Also add zero.policy = TRUE when computing the spatial lag
+grid_sf$trust_lag <- lag.listw(weights_fixed, grid_sf$trust, zero.policy = TRUE)
+
+# Note: counties with no neighbors will have trust_lag = NA.
+# Decide how to handle these before modeling (listwise deletion, imputation, etc.)
+cat("Counties with NA spatial lag:\n")
+print(sum(is.na(grid_sf$trust_lag)))
+```
+
+**Why this matters:** Forgetting `zero.policy = TRUE` stops the entire analysis. But more importantly: the presence of isolated spatial units is a substantive signal — why does this unit have no neighbors? Is the spatial unit of analysis appropriate? Should you use a different definition of adjacency (e.g., distance-based rather than contiguity)?
+
+</details>
+
+---
+
+# Bug 10: anova() for Spatial Model Comparison Instead of AIC
+
+**What this code is trying to do:** Compare a spatial lag model and a spatial error model on the same data to determine which better captures the spatial dependence structure. The two models are not nested, so a likelihood ratio test (which `anova()` implements) is not valid.
+
+```{r bug-10, eval=FALSE}
+library(spdep)
+library(spatialreg)
+
+set.seed(42)
+n <- 100
+# Simulate spatial data on a 10x10 grid
+coords <- expand.grid(x = 1:10, y = 1:10)
+nb_grid <- dnearneigh(as.matrix(coords), 0, 1.5)
+w_grid  <- nb2listw(nb_grid, style = "W")
+
+df_spatial <- data.frame(
+  y  = rnorm(n, 4, 1),
+  x1 = rnorm(n),
+  x2 = rnorm(n)
+)
+
+# Fit spatial lag model (SLM)
+slm <- lagsarlm(y ~ x1 + x2, data = df_spatial, listw = w_grid)
+
+# Fit spatial error model (SEM)
+sem <- errorsarlm(y ~ x1 + x2, data = df_spatial, listw = w_grid)
+
+# BUG: anova() for model comparison assumes nested models.
+# SLM and SEM are non-nested — they parameterize spatial dependence differently.
+# anova(slm, sem) will either error or return a meaningless test statistic.
+anova(slm, sem)
+```
+
+<details>
+<summary>**Hint and Fix (click to reveal)**</summary>
+
+**Hint:** The spatial lag model (SLM) and spatial error model (SEM) are non-nested models. They both capture spatial dependence but through different mechanisms: SLM includes a spatially lagged *dependent variable* as a predictor, while SEM includes spatial autocorrelation in the *residuals*. Because they are non-nested, a likelihood ratio test (which `anova()` implements) is not valid. The correct approach for non-nested model comparison is AIC (Akaike Information Criterion) or BIC.
+
+Lower AIC indicates a better fit-to-parsimony trade-off. Neither model is guaranteed to be "correct" — report both and use theoretical reasoning to argue for one.
+
+**Fix:**
+
+```{r bug-10-fix, eval=FALSE}
+# FIXED: use AIC() for non-nested spatial model comparison
+aic_comparison <- tibble(
+  Model = c("Spatial Lag (SLM)", "Spatial Error (SEM)"),
+  AIC   = c(AIC(slm), AIC(sem)),
+  BIC   = c(BIC(slm), BIC(sem)),
+  LogLik = c(as.numeric(logLik(slm)), as.numeric(logLik(sem)))
+)
+
+kbl(aic_comparison, digits = 2,
+    caption = "AIC/BIC Comparison: Spatial Lag vs. Spatial Error Model") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+cat("Preferred model (lower AIC):",
+    aic_comparison$Model[which.min(aic_comparison$AIC)], "\n")
+
+# Also: Anselin's LM tests on the OLS residuals can guide model selection
+# before fitting either spatial model:
+lm_base <- lm(y ~ x1 + x2, data = df_spatial)
+lm.RStests(lm_base, w_grid, test = "all")
+```
+
+**Why this matters:** Using `anova()` for non-nested model comparison is a conceptual error, not just a coding error. It reflects a misunderstanding of when likelihood ratio tests are valid. AIC/BIC are the correct tools for comparing non-nested models.
+
+</details>
+
+---
+
+## Summary: The 10 Rules
+
+```{r summary-table, echo=FALSE}
+rules <- tibble(
+  `#` = 1:10,
+  Bug = c(
+    "anova() on lavaan",
+    "poLCA with 0/1 coding",
+    "geom_line(size=)",
+    "data() before library()",
+    "Missing set.seed()",
+    "top_n() deprecated",
+    "Hardcoded absolute path",
+    "CFA without reverse-scoring",
+    "nb2listw() with islands",
+    "anova() for non-nested spatial"
+  ),
+  Rule = c(
+    "NEVER anova() on lavaan — always lavTestLRT()",
+    "poLCA indicators must be coded 1, 2, ... (not 0/1)",
+    "NEVER geom_line(size=) — always linewidth=",
+    "library() must come before data() — load the package first",
+    "set.seed(42) immediately before every stochastic operation",
+    "NEVER top_n() — always slice_max() or slice_min()",
+    "NEVER hardcoded paths — always here::here()",
+    "Always reverse-score before CFA — check all loading signs",
+    "Add zero.policy=TRUE when any region may lack neighbors",
+    "AIC/BIC for non-nested models — anova() requires nesting"
+  )
+)
+
+kbl(rules,
+    caption = "The 10 Rules: CSS Debugging Reference Card") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE) %>%
+  column_spec(1, bold = TRUE, width = "3em") %>%
+  column_spec(2, bold = TRUE, width = "18em") %>%
+  row_spec(0, bold = TRUE, background = "#2c3e50", color = "white")
+```

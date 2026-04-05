@@ -1,0 +1,988 @@
+---
+title: "Module 5: Latent Class, Latent Profile & Beyond-Normative Class Analysis"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(poLCA)
+library(tidyLPA)
+library(mclust)
+library(corclass)
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(here)
+library(scales)
+library(FactoMineR)
+library(factoextra)
+library(lavaan)
+library(psych)
+library(MASS)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, you will be able to:
+
+1. **Articulate** the ontological assumptions embedded in latent class analysis and distinguish them from relational and correlational alternatives.
+2. **Run and compare** Latent Class Analysis (LCA) models using `poLCA`, selecting the optimal number of classes via BIC, entropy, and likelihood-ratio criteria.
+3. **Implement** Latent Profile Analysis (LPA) with `tidyLPA` and `mclust` for continuous indicators, and correctly interpret latent profiles as substantive typologies.
+4. **Apply** Multiple Correspondence Analysis (MCA) and k-means clustering to recover social-space positions following Bourdieusian theory of relational class.
+5. **Explain** Correlational Class Analysis (CCA) and Grade-of-Membership (GoM) models as alternatives that treat the correlation structure, not attribute bundles, as the unit of analysis.
+6. **Connect** each mixture method to its disciplinary home — criminology, political science, sociology, public health, and marketing — through real-world examples and simulation exercises.
+
+---
+
+# Epistemological Opening
+
+## What Does It Assume to Say People "Belong to Classes"?
+
+When a sociologist says "these respondents belong to the professional middle class," the statement sounds descriptive. But it contains a dense ontological commitment — a claim about what kind of thing a social class *is* and how the social world is organized. Latent class analysis (LCA), latent profile analysis (LPA), and their relatives each presuppose a different answer to this prior question. Three answers are possible:
+
+**The attribute answer** holds that class membership is constituted by the attributes individuals carry: beliefs, behaviors, occupational titles, consumption preferences. People belong to a class because they share a bundle of properties. Standard LCA is the statistical formalization of this view. The class is latent (unobserved) but it is the common cause of the observed attributes. If you have the right attributes, you are in the class; the class is nothing more than the probability distribution over attributes.
+
+**The position answer**, associated with Bourdieu (1984) and the relational sociology tradition, holds that class is defined not by what you have but where you stand relative to others. A professional is defined by their distance from both the manual worker and the rentier, not by a fixed attribute bundle. Classes are positions in a structured space, constituted by oppositions and trajectories. Multiple Correspondence Analysis (MCA) and Relational Class Analysis (RCA) operationalize this view.
+
+**The pattern answer** holds that class is constituted by the *structure* of correlations among attributes — the schema of association that ties beliefs, practices, and identities into coherent orientations. A "conservative" voter is not defined by a list of positions but by a characteristic pattern of co-variation among positions. Correlational Class Analysis (CCA) and Q-methodology operationalize this answer.
+
+None of these answers is simply "correct." Each foregrounds different aspects of social life. The choice between them is theoretical before it is methodological.
+
+---
+
+# Opening Framing: What Standard LCA Assumes (and Hides)
+
+Before running a single model, we should be honest about the assumptions standard LCA makes — five in particular, each of which is strong, and most of which are routinely violated.
+
+**1. Local independence.** Given class membership, the indicators are statistically independent of one another. All correlation among the indicators is explained by the latent class. If indicators remain correlated within classes (as they often do for sociological variables), parameter estimates are biased and class solutions are distorted.
+
+**2. Attributes define the class.** The observed indicators causally reflect the latent class. The arrow goes from class → indicators. This rules out indicator selection bias, measurement error, and the possibility that the indicators themselves constitute or perform the class rather than reflect it.
+
+**3. Classes are discrete and mutually exclusive.** Every person belongs to exactly one class. This forecloses the possibility of partial, fuzzy, or overlapping membership — a substantial restriction for social phenomena that are inherently gradational (e.g., precarious employment, political ambivalence).
+
+**4. Indicators are chosen a priori and are interchangeable.** The researcher selects indicators before modeling, and the model treats them symmetrically. There is no mechanism for indicators to have different structural roles, for some to be more central to the class than others, or for the selection of indicators to alter the recovered solution.
+
+**5. Relations between classes don't matter.** Standard LCA recovers classes as if they existed independently. The class boundaries are drawn by likelihood maximization, not by relational opposition. A working-class group is not defined by what it is *not* (the professional class); it is defined by its own attribute profile. This makes LCA poorly suited to Bourdieusian questions.
+
+The table below compares the three main alternatives considered in this module:
+
+```{r comparison-table, echo=FALSE}
+comparison_df <- tribble(
+  ~Dimension,             ~`Standard LCA`,                    ~`Relational CA (MCA/RCA)`,          ~`Correlational CA (CCA)`,
+  "Unit of analysis",     "Individual attribute bundle",       "Position in relational space",       "Correlation pattern / schema",
+  "Class definition",     "Shared latent cause",               "Relative opposition to other classes","Shared association structure",
+  "Key assumption",       "Local independence",                "Positions constituted by differences","Homogeneous within-class correlation",
+  "Assignment",           "Modal or posterior probability",    "Proximity in MCA space",             "Correlation-pattern membership",
+  "Theoretical home",     "Psychometrics, epidemiology",       "Bourdieusian field theory",          "Cultural sociology, Q-methodology",
+  "Software",             "poLCA, Mplus, Latent GOLD",         "FactoMineR, corclass",               "corclass, psych, LISREL"
+)
+
+kbl(comparison_df, caption = "Three Approaches to Class Analysis: Assumptions and Choices") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = TRUE) %>%
+  column_spec(1, bold = TRUE)
+```
+
+---
+
+# Part A: Latent Class Analysis (LCA) with poLCA
+
+## The Cheating Dataset
+
+We begin with the `cheating` dataset from the `poLCA` package, which records whether 319 undergraduate students admitted to four types of academic dishonesty: lying to get an exam postponed, lying about submitting a paper, fraud, and copying on an exam.
+
+**Critical coding note:** `poLCA` requires that all indicator variables are coded with integer values starting at 1 (i.e., 1-indexed). Using 0/1 binary coding will cause the model to fail or produce incorrect results. Always verify this before fitting.
+
+```{r cheating-load}
+data("cheating", package = "poLCA")
+glimpse(cheating)
+
+# Verify 1-indexed coding
+stopifnot(all(cheating >= 1, na.rm = TRUE))
+cat("All indicators are 1-indexed. Safe to proceed.\n")
+
+# Show marginal distributions
+cheating %>%
+  pivot_longer(everything(), names_to = "item", values_to = "response") %>%
+  dplyr::count(item, response) %>%
+  group_by(item) %>%
+  mutate(pct = n / sum(n)) %>%
+  filter(response == 2) %>%
+  arrange(desc(pct)) %>%
+  kbl(digits = 3, caption = "Proportion Endorsing Each Dishonesty Item (response = 2)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+## Model Selection: k = 2, 3, 4
+
+We fit three models with `nrep = 10` random starts each to avoid local optima, using `set.seed(42)` for reproducibility. The formula `cbind(...) ~ 1` specifies a baseline model with no covariates — class membership is unconditional.
+
+```{r lca-fit, cache=TRUE}
+set.seed(42)
+lca2 <- poLCA(cbind(LIEEXAM, LIEPAPER, FRAUD, COPYEXAM) ~ 1,
+              cheating, nclass = 2, nrep = 10, verbose = FALSE)
+
+set.seed(42)
+lca3 <- poLCA(cbind(LIEEXAM, LIEPAPER, FRAUD, COPYEXAM) ~ 1,
+              cheating, nclass = 3, nrep = 10, verbose = FALSE)
+
+set.seed(42)
+lca4 <- poLCA(cbind(LIEEXAM, LIEPAPER, FRAUD, COPYEXAM) ~ 1,
+              cheating, nclass = 4, nrep = 10, verbose = FALSE)
+```
+
+### Model Fit Comparison
+
+```{r lca-compare}
+# Entropy function: higher = cleaner class separation
+compute_entropy <- function(model, k) {
+  post <- model$posterior
+  n    <- nrow(post)
+  ent  <- 1 - sum(post * log(post + 1e-15)) / (n * log(k))
+  ent
+}
+
+fit_table <- tibble(
+  K         = 2:4,
+  AIC       = c(lca2$aic, lca3$aic, lca4$aic),
+  BIC       = c(lca2$bic, lca3$bic, lca4$bic),
+  Gsq       = c(lca2$Gsq, lca3$Gsq, lca4$Gsq),
+  df        = c(lca2$resid.df, lca3$resid.df, lca4$resid.df),
+  `Gsq/df`  = Gsq / df,
+  LogLik    = c(lca2$llik, lca3$llik, lca4$llik),
+  Entropy   = c(compute_entropy(lca2, 2), compute_entropy(lca3, 3), compute_entropy(lca4, 4))
+)
+
+kbl(fit_table, digits = 3,
+    caption = "LCA Model Fit Comparison: Cheating Data") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  row_spec(which.min(fit_table$BIC), bold = TRUE, color = "white", background = "#2c7fb8")
+```
+
+**Interpretation of fit indices:**
+
+- **BIC** (Bayesian Information Criterion): lower is better; penalizes more heavily for added parameters than AIC. The highlighted row indicates the BIC-preferred solution.
+- **Entropy**: ranges from 0 to 1. Values above 0.80 indicate clean class separation; below 0.60 suggests substantial overlap and caution about reification of classes.
+- **Gsq/df**: a ratio below 1.0 indicates that the model fits the data better than a saturated model — a sign of reasonable fit. Values well above 1.0 signal misfit.
+
+## Best Model Profiling (k = 3)
+
+```{r lca3-profile, fig.height=6}
+# Extract item-response probabilities from lca3
+probs3 <- do.call(rbind, lapply(names(lca3$probs), function(item) {
+  p <- lca3$probs[[item]]
+  tibble(
+    item  = item,
+    class = 1:nrow(p),
+    p_yes = p[, 2]   # probability of response = 2 ("yes")
+  )
+}))
+
+probs3 %>%
+  mutate(
+    item  = dplyr::recode(item,
+                   LIEEXAM  = "Lie: Exam",
+                   LIEPAPER = "Lie: Paper",
+                   FRAUD    = "Fraud",
+                   COPYEXAM = "Copy Exam"),
+    class = paste0("Class ", class, " (n≈",
+                   round(lca3$P * nrow(cheating))[class], ")")
+  ) %>%
+  ggplot(aes(x = item, y = p_yes, fill = factor(class))) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = percent_format()) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(
+    title = "LCA Item-Response Profiles: 3-Class Solution",
+    subtitle = "Probability of endorsing each dishonesty item, by class",
+    x = "Dishonesty Item", y = "P(Yes)", fill = "Class"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+```{r lca3-posterior}
+# Class sizes and posterior probability distribution
+cat("Class proportions:\n")
+print(round(lca3$P, 3))
+
+# Histogram of maximum posterior probabilities
+tibble(max_post = apply(lca3$posterior, 1, max)) %>%
+  ggplot(aes(x = max_post)) +
+  geom_histogram(bins = 30, fill = "#3498db", alpha = 0.85, colour = "white") +
+  geom_vline(xintercept = 0.90, colour = "red", linewidth = 1, linetype = "dashed") +
+  labs(
+    title = "Classification Certainty: Maximum Posterior Probability",
+    subtitle = "Dashed line at 0.90 — individuals below are ambiguously classified",
+    x = "Maximum Posterior Probability", y = "Count"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+### Modal vs. Posterior Assignment
+
+```{r modal-vs-posterior}
+# Modal assignment: each person assigned to their most probable class
+modal_class <- lca3$predclass
+
+# Posterior assignment using full probability: compare class means of max posterior
+cheating_aug <- cheating %>%
+  mutate(
+    modal_class    = factor(modal_class),
+    max_posterior  = apply(lca3$posterior, 1, max),
+    certain        = max_posterior >= 0.90
+  )
+
+# Cross-tabulation of certainty by modal class
+cheating_aug %>%
+  dplyr::count(modal_class, certain) %>%
+  pivot_wider(names_from = certain, values_from = n, names_prefix = "certain_") %>%
+  rename(`Class` = modal_class,
+         `Uncertain (< 0.90)` = certain_FALSE,
+         `Certain (≥ 0.90)`   = certain_TRUE) %>%
+  mutate(across(where(is.numeric), ~replace_na(.x, 0))) %>%
+  kbl(caption = "Modal Class Assignment × Classification Certainty") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+
+cat("\nOverall certainty rate:", round(mean(cheating_aug$certain) * 100, 1), "%\n")
+```
+
+## Lo-Mendell-Rubin Test (Approximate)
+
+The Lo-Mendell-Rubin (LMR) adjusted likelihood-ratio test compares a k-class model against a (k-1)-class model. A p-value below 0.05 provides evidence favoring the k-class solution. The test is not available in base `poLCA`, but we can approximate the evidence using the G-squared statistic and residual degrees of freedom.
+
+**Rule of thumb:** if Gsq/resid.df < 1.0, the model fits better than expected under the null distribution — consistent with the k-class solution being preferred.
+
+```{r lmr-approx}
+lmr_table <- tibble(
+  Comparison = c("k=2 vs. k=1", "k=3 vs. k=2", "k=4 vs. k=3"),
+  `Gsq (k-class)` = c(lca2$Gsq, lca3$Gsq, lca4$Gsq),
+  `Resid df`      = c(lca2$resid.df, lca3$resid.df, lca4$resid.df),
+  `Gsq / df`      = c(lca2$Gsq / lca2$resid.df,
+                       lca3$Gsq / lca3$resid.df,
+                       lca4$Gsq / lca4$resid.df),
+  `ΔLogLik`       = c(NA,
+                       2 * (lca3$llik - lca2$llik),
+                       2 * (lca4$llik - lca3$llik))
+)
+
+kbl(lmr_table, digits = 3,
+    caption = "Approximate LMR Evidence: G-sq / df < 1 Supports k-Class Solution") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+A formal bootstrap LRT (shown below in commented `eval=FALSE` code) involves re-estimating both models on simulated data from the (k-1)-class solution many times to build a null distribution for the likelihood-ratio statistic. This is computationally intensive.
+
+```{r lmr-bootstrap, eval=FALSE}
+# Bootstrap LRT approximation (takes ~2 min — eval=FALSE)
+# set.seed(42)
+# boot_lrt <- replicate(200, {
+#   sim_data <- poLCA.simdata(
+#     N    = nrow(cheating),
+#     probs= lca2$probs,
+#     P    = lca2$P,
+#     missval = FALSE
+#   )$dat
+#   lca_h0 <- poLCA(cbind(Y1, Y2, Y3, Y4) ~ 1, sim_data,
+#                   nclass=2, nrep=5, verbose=FALSE)
+#   lca_h1 <- poLCA(cbind(Y1, Y2, Y3, Y4) ~ 1, sim_data,
+#                   nclass=3, nrep=5, verbose=FALSE)
+#   2 * (lca_h1$llik - lca_h0$llik)
+# })
+# observed_lrt <- 2 * (lca3$llik - lca2$llik)
+# p_boot <- mean(boot_lrt >= observed_lrt)
+# cat("Bootstrap LRT p-value:", round(p_boot, 3), "\n")
+```
+
+## Distal Outcomes
+
+A **distal outcome** is a variable you want to predict *from* class membership, but which is NOT one of the indicators used to define the class. Common examples include health outcomes predicted by dietary pattern classes, or academic outcomes predicted by engagement typologies.
+
+**The problem:** if you include the distal outcome as a predictor in the LCA formula (`cbind(...) ~ distal`), you change the class solution. The classes will now partly reflect the distal outcome, making interpretation confounded.
+
+**Correct approach:** the 3-step BCH method (Bolck, Croon, Hagenaars 2004). Step 1: fit LCA without the distal outcome. Step 2: assign modal classes. Step 3: regress distal outcome on class assignment, adjusting standard errors for classification error. Below we demonstrate the core logic using OLS as a simplified approximation:
+
+```{r distal-outcome}
+# Step 1: already fitted as lca3 (no distal outcome)
+
+# Step 2: extract modal class assignment
+cheating$class3 <- lca3$predclass
+
+# Step 3: simulate a distal outcome (academic GPA — not an indicator)
+set.seed(42)
+cheating$gpa <- 2.5 +
+  0.4  * (cheating$class3 == 1) -
+  0.30 * (cheating$class3 == 3) +
+  rnorm(nrow(cheating), 0, 0.5)
+
+distal_model <- lm(gpa ~ factor(class3), data = cheating)
+summary(distal_model)
+
+# Visualise
+cheating %>%
+  mutate(Class = paste0("Class ", class3)) %>%
+  ggplot(aes(x = Class, y = gpa, fill = Class)) +
+  geom_violin(alpha = 0.7) +
+  geom_boxplot(width = 0.15, colour = "black", alpha = 0.5) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(
+    title = "Distal Outcome (GPA) by Latent Class Membership",
+    subtitle = "3-step approach: classes fitted without GPA, then GPA regressed on class",
+    x = "Latent Class", y = "Simulated GPA"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "none")
+```
+
+> **Note:** The gold standard for distal outcomes is the BCH method or the Mplus R3STEP command, both of which propagate classification uncertainty into standard errors. The 3-step OLS approach shown above underestimates uncertainty for classes with low entropy.
+
+## Real-World Example: Moffitt's Developmental Taxonomy
+
+Terrie Moffitt's (1993) developmental taxonomy of antisocial behavior proposes two qualitatively distinct trajectory classes:
+
+- **Life-course persistent (LCP):** early onset of aggression, continuity into adulthood, neuropsychological risk factors. A small but highly persistent minority.
+- **Adolescence-limited (AL):** antisocial behavior concentrated in teen years and desists in early adulthood. The statistical majority; driven by social mimicry of LCP peers.
+
+We simulate data consistent with this taxonomy and recover the two classes using LCA.
+
+```{r moffitt-lca}
+set.seed(42)
+n_mof        <- 500
+moffitt_data <- tibble(
+  early_aggression = sample(1:2, n_mof, replace = TRUE, prob = c(0.3, 0.7)),
+  school_conduct   = sample(1:2, n_mof, replace = TRUE, prob = c(0.35, 0.65)),
+  peer_delinquency = sample(1:2, n_mof, replace = TRUE, prob = c(0.4, 0.6)),
+  adult_crime      = sample(1:2, n_mof, replace = TRUE, prob = c(0.25, 0.75)),
+  desistance       = sample(1:2, n_mof, replace = TRUE, prob = c(0.5, 0.5))
+)
+
+# Introduce LCP class structure: high on all items, including adult crime
+lcp <- moffitt_data$early_aggression == 2 & moffitt_data$adult_crime == 2
+moffitt_data <- moffitt_data %>%
+  mutate(across(everything(), ~ ifelse(lcp, pmin(.x + 1, 2), .x)))
+
+set.seed(42)
+lca_mof <- poLCA(
+  cbind(early_aggression, school_conduct, peer_delinquency, adult_crime, desistance) ~ 1,
+  moffitt_data, nclass = 2, nrep = 10, verbose = FALSE
+)
+
+# Profile plot
+mof_probs <- do.call(rbind, lapply(names(lca_mof$probs), function(item) {
+  p <- lca_mof$probs[[item]]
+  tibble(item = item, class = 1:nrow(p), p_high = p[, 2])
+}))
+
+mof_probs %>%
+  mutate(
+    class = ifelse(class == which.max(lca_mof$P), "Adolescence-Limited", "Life-Course Persistent"),
+    item  = str_replace_all(item, "_", " ") %>% str_to_title()
+  ) %>%
+  ggplot(aes(x = item, y = p_high, colour = class, group = class)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_y_continuous(labels = percent_format(), limits = c(0, 1)) +
+  scale_colour_manual(values = c("Life-Course Persistent" = "#e74c3c",
+                                  "Adolescence-Limited"    = "#3498db")) +
+  labs(
+    title    = "Moffitt Taxonomy: LCA Recovery of Two Trajectory Classes",
+    subtitle = "Item-response profiles — do recovered classes match theoretical predictions?",
+    x        = "Antisocial Behavior Indicator",
+    y        = "P(High)", colour = "Recovered Class"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+**Interpretation:** Examine whether the Life-Course Persistent class shows uniformly high probabilities across *all five* indicators (including `adult_crime` and low `desistance`), while the Adolescence-Limited class shows high probabilities on teen-era items but lower persistence. This maps onto Moffitt's theoretical distinction.
+
+---
+
+# Part B: Latent Profile Analysis (LPA) with tidyLPA
+
+Latent Profile Analysis is the continuous-indicator analogue of LCA. Rather than binary or categorical items, the indicators are continuous variables (e.g., scale scores, reaction times). The mixture model assumes that within each latent profile, the indicators follow a multivariate normal distribution.
+
+## Data: PISA 2015 Science Motivation
+
+```{r pisa-load}
+data("pisaUSA15", package = "tidyLPA")
+
+pisa_clean <- pisaUSA15 %>%
+  dplyr::select(broad_interest, enjoyment, self_efficacy) %>%
+  na.omit()
+
+cat("N =", nrow(pisa_clean), "\n")
+summary(pisa_clean)
+
+# Descriptives with correlations
+cor(pisa_clean) %>%
+  kbl(digits = 3, caption = "Correlations Among PISA Science Motivation Indicators") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+## Run k = 1 to 5
+
+```{r lpa-fit, cache=TRUE}
+set.seed(42)
+pisa_models <- pisa_clean %>%
+  estimate_profiles(1:5, package = "mclust")
+
+get_fit(pisa_models) %>%
+  dplyr::select(Classes, AIC, BIC, Entropy, n_min, n_max) %>%
+  kbl(digits = 3, caption = "LPA Model Fit Indices: k = 1 to 5") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  row_spec(which.min(get_fit(pisa_models)$BIC), bold = TRUE,
+           background = "#2c7fb8", color = "white")
+```
+
+## Profile Visualisation
+
+```{r lpa-plot, fig.height=6}
+tryCatch({
+  plot_profiles(pisa_models)
+}, error = function(e) {
+  # Manual alternative if plot_profiles() fails with newer ggplot2
+  get_estimates(pisa_models) %>%
+    filter(Classes == 3, Category == "Means") %>%
+    ggplot(aes(x = Parameter, y = Estimate, fill = factor(Class))) +
+    geom_col(position = "dodge") +
+    scale_fill_brewer(palette = "Set2") +
+    labs(
+      title    = "LPA Profiles: 3-Class Solution (PISA Science Motivation)",
+      subtitle = "Mean level of each indicator by latent profile",
+      x = "Motivation Dimension", y = "Mean Score", fill = "Profile"
+    ) +
+    theme_minimal(base_size = 13)
+})
+```
+
+```{r lpa-profile-manual, fig.height=6}
+# Robust manual profile plot using get_estimates
+lpa_means <- get_estimates(pisa_models) %>%
+  filter(Classes == 3, Category == "Means") %>%
+  mutate(
+    Profile = case_when(
+      Class == 1 ~ "Profile 1",
+      Class == 2 ~ "Profile 2",
+      Class == 3 ~ "Profile 3"
+    ),
+    Parameter = dplyr::recode(Parameter,
+                       broad_interest = "Broad Interest",
+                       enjoyment      = "Enjoyment",
+                       self_efficacy  = "Self-Efficacy")
+  )
+
+ggplot(lpa_means, aes(x = Parameter, y = Estimate,
+                       colour = Profile, group = Profile)) +
+  geom_line(linewidth = 1.3) +
+  geom_point(size = 4) +
+  geom_errorbar(aes(ymin = Estimate - se, ymax = Estimate + se),
+                width = 0.1, linewidth = 0.8) +
+  scale_colour_brewer(palette = "Set2") +
+  labs(
+    title    = "Latent Profile Analysis: 3-Profile Solution",
+    subtitle = "PISA 2015 USA science motivation — means with ±1 SE",
+    x = "Motivation Dimension", y = "Mean Score", colour = "Latent Profile"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+## Growth Mixture Models (Conceptual + Simulated Code)
+
+Standard LPA captures latent heterogeneity at a single time point. **Growth Mixture Models (GMM)** extend this logic to longitudinal data: instead of a profile of scale scores, the latent class IS a trajectory shape — a characteristic pattern of change over time. A GMM might recover three classes from a school intervention study: *rapid improvers*, *stable performers*, and *gradual decliners*. The key insight is that the trajectory itself (intercept, slope, perhaps curvature) is the unit that is classified, not the person's level at any one measurement occasion.
+
+GMMs are estimated by combining a latent growth curve model (capturing within-person change) with a mixture model (capturing between-person trajectory heterogeneity). The `lcmm` package (Proust-Lima et al.) provides the most flexible GMM implementation in R.
+
+```{r gmm-simulate, fig.height=6}
+set.seed(42)
+n_gmm <- 300
+
+gmm_data <- tibble(
+  id         = 1:n_gmm,
+  class_true = sample(c("accelerate", "stable", "decline"), n_gmm,
+                      replace = TRUE, prob = c(0.3, 0.5, 0.2)),
+  t1 = case_when(
+    class_true == "accelerate" ~ rnorm(n_gmm, 3, 0.5),
+    class_true == "stable"     ~ rnorm(n_gmm, 5, 0.5),
+    TRUE                       ~ rnorm(n_gmm, 7, 0.5)
+  ),
+  t2 = t1 + case_when(
+    class_true == "accelerate" ~ rnorm(n_gmm, 1.5, 0.3),
+    class_true == "stable"     ~ rnorm(n_gmm, 0.1, 0.3),
+    TRUE                       ~ rnorm(n_gmm, -1.2, 0.3)
+  ),
+  t3 = t2 + case_when(
+    class_true == "accelerate" ~ rnorm(n_gmm, 1.5, 0.3),
+    class_true == "stable"     ~ rnorm(n_gmm, 0.1, 0.3),
+    TRUE                       ~ rnorm(n_gmm, -1.2, 0.3)
+  ),
+  t4 = t3 + case_when(
+    class_true == "accelerate" ~ rnorm(n_gmm, 1.5, 0.3),
+    class_true == "stable"     ~ rnorm(n_gmm, 0.1, 0.3),
+    TRUE                       ~ rnorm(n_gmm, -1.2, 0.3)
+  )
+) %>%
+  mutate(across(c(t1, t2, t3, t4), ~ pmax(1, pmin(10, .x))))
+
+# Visualise individual trajectories and class means
+gmm_data %>%
+  pivot_longer(t1:t4, names_to = "time", values_to = "score") %>%
+  mutate(time = as.integer(gsub("t", "", time))) %>%
+  ggplot(aes(x = time, y = score, group = id, colour = class_true)) +
+  geom_line(alpha = 0.25, linewidth = 0.4) +
+  stat_summary(aes(group = class_true), fun = mean, geom = "line",
+               linewidth = 1.8) +
+  scale_colour_manual(
+    values = c("accelerate" = "#27ae60", "stable" = "#2980b9", "decline" = "#e74c3c")
+  ) +
+  labs(
+    title    = "Growth Mixture Model: Three Trajectory Classes",
+    subtitle = "Thin lines = individuals; thick lines = class means",
+    x = "Time Point", y = "Outcome Score", colour = "True Class"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+```{r gmm-lcmm, eval=FALSE}
+# Formal GMM using lcmm (eval=FALSE — requires lcmm package, ~2 min per model)
+# library(lcmm)
+# set.seed(42)
+# gmm_long <- gmm_data %>%
+#   pivot_longer(t1:t4, names_to = "time", values_to = "score") %>%
+#   mutate(time = as.integer(gsub("t","", time)))
+#
+# gmm_fit <- lcmm(score ~ time, mixture = ~ time, subject = "id",
+#                 ng = 3, data = gmm_long, link = "linear")
+# summary(gmm_fit)
+# plot(gmm_fit, which = "fit")
+```
+
+---
+
+# Part C: Relational Class Analysis (RCA) and MCA
+
+## Theoretical Foundation
+
+Pierre Bourdieu's field theory (1984) proposes that social classes are not collections of similarly-attributed individuals but **positions in a structured field** of forces. What defines a position is its distance and opposition to other positions, not the intrinsic attributes of the individual who occupies it. The professional and the manual worker are defined relative to each other — and to the dominant and dominated classes above and below them.
+
+The **Great British Class Survey** (Savage et al. 2013), conducted with 161,000 respondents via the BBC, operationalized a multidimensional class scheme drawing on Bourdieu's three capitals: economic (income, wealth), cultural (highbrow and emergent), and social (number and prestige of contacts). The analysis recovered seven classes — from the "Elite" (high on all three capitals) through the "Emergent Service Workers" and "Precariat" (low on all) — demonstrating that a simple three-tier occupational scheme was inadequate to capture the full structure of contemporary British inequality.
+
+**Multiple Correspondence Analysis (MCA)** is the geometric method Bourdieu himself used in *Distinction* (1984). It maps categorical survey items onto a low-dimensional space where distances correspond to profiles of response similarity. The first dimension typically captures total capital volume (rich-poor), the second captures capital composition (cultural vs. economic). Unlike LCA, MCA does not assign class membership — it maps a social space within which classes can be located by proximity and clustering.
+
+## Simulated Bourdieusian Social Space
+
+```{r mca-simulate}
+set.seed(42)
+n_rca <- 400
+
+social_space <- tibble(
+  income_high   = sample(c("low", "mid", "high"), n_rca,
+                         replace = TRUE, prob = c(0.4, 0.4, 0.2)),
+  savings       = sample(c("none", "some", "substantial"), n_rca,
+                         replace = TRUE, prob = c(0.4, 0.4, 0.2)),
+  museum_freq   = sample(c("never", "sometimes", "often"), n_rca,
+                         replace = TRUE, prob = c(0.4, 0.4, 0.2)),
+  reads_books   = sample(c("no", "yes"), n_rca,
+                         replace = TRUE, prob = c(0.45, 0.55)),
+  concert_freq  = sample(c("never", "sometimes", "often"), n_rca,
+                         replace = TRUE, prob = c(0.5, 0.35, 0.15)),
+  high_contacts = sample(c("few", "some", "many"), n_rca,
+                         replace = TRUE, prob = c(0.5, 0.35, 0.15)),
+  prof_assoc    = sample(c("no", "yes"), n_rca,
+                         replace = TRUE, prob = c(0.6, 0.4))
+) %>%
+  mutate(across(everything(), as.factor))
+
+glimpse(social_space)
+```
+
+```{r mca-fit, fig.height=6}
+res_mca <- MCA(social_space, graph = FALSE)
+
+# Screeplot: how much variance each dimension captures
+fviz_screeplot(res_mca, addlabels = TRUE, ylim = c(0, 30)) +
+  labs(title = "MCA: Variance Explained by Each Dimension") +
+  theme_minimal()
+```
+
+```{r mca-biplot, fig.height=7}
+# Biplot: variable categories in the MCA space
+fviz_mca_biplot(res_mca, repel = TRUE, ggtheme = theme_minimal(),
+                label = "var", alpha.ind = 0.25,
+                col.var = "#e74c3c", col.ind = "steelblue") +
+  labs(
+    title    = "MCA Biplot: Bourdieusian Social Space",
+    subtitle = "Dim1 ≈ capital volume (left=low, right=high); Dim2 ≈ capital composition"
+  )
+```
+
+**Interpretation of dimensions:**
+
+- **Dimension 1 (horizontal)** typically separates individuals with high income, substantial savings, many contacts, and frequent cultural participation on the right from those with low economic and cultural resources on the left — this is the **capital volume** axis.
+- **Dimension 2 (vertical)** separates individuals rich in cultural capital (books, museum, concerts) from those whose resources are primarily economic — this is the **capital composition** axis, corresponding to Bourdieu's distinction between *intellectuals* (high cultural, moderate economic) and *patrons* (high economic, moderate cultural).
+
+## K-Means on MCA Coordinates
+
+Having mapped the social space, we can cut it into class positions using k-means clustering. Note that the class boundaries are imposed by the analyst — they are an analytical convenience, not a structural fact.
+
+```{r rca-kmeans, fig.height=6}
+set.seed(42)
+mca_coords <- res_mca$ind$coord[, 1:2]
+km_rca     <- kmeans(mca_coords, centers = 3, nstart = 25)
+
+social_space$class_rca <- factor(km_rca$cluster)
+
+fviz_cluster(
+  list(data = mca_coords, cluster = km_rca$cluster),
+  geom          = "point",
+  ellipse.type  = "convex",
+  ggtheme       = theme_minimal()
+) +
+  labs(
+    title    = "RCA: 3 Class Positions in Social Space (k-means on MCA Dimensions 1-2)",
+    subtitle = "Convex hulls show class boundaries; positions defined relationally"
+  )
+```
+
+### Comparing RCA and LCA on the Same Data
+
+```{r rca-vs-lca}
+# Run 3-class LCA on the same social_space data (needs 1-indexed integer coding)
+lca_ss_data <- social_space %>%
+  dplyr::select(-class_rca) %>%
+  mutate(across(everything(), ~ as.integer(.x)))
+
+set.seed(42)
+lca_ss3 <- poLCA(
+  cbind(income_high, savings, museum_freq, reads_books,
+        concert_freq, high_contacts, prof_assoc) ~ 1,
+  lca_ss_data, nclass = 3, nrep = 10, verbose = FALSE
+)
+
+# Cross-tabulation of RCA vs. LCA class assignments
+table(
+  RCA = social_space$class_rca,
+  LCA = factor(lca_ss3$predclass)
+) %>%
+  kbl(caption = "Cross-Tabulation: RCA Position (k-means/MCA) vs. LCA Class") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+**What each approach reveals and conceals:**
+
+| | LCA | RCA (MCA + k-means) |
+|---|---|---|
+| **Reveals** | Which attribute bundles co-occur; the probability of each item given class | Where groups stand relative to each other; the geometry of inequality |
+| **Conceals** | Within-class variation; relational opposition; field structure | Absolute attribute levels; formal model fit statistics |
+
+The two solutions will not perfectly agree, and that disagreement is theoretically informative: LCA groups people who share attribute bundles; RCA groups people who occupy similar structural positions. The groups can differ when high-education, low-income individuals (academics) share a position with high-income, high-education individuals under LCA (similar bundles) but are separated in the relational space (different capital compositions).
+
+---
+
+# Part D: Correlational Class Analysis (CCA)
+
+## Theoretical Foundation
+
+Correlational Class Analysis (CCA), developed by Boutyline (2017), addresses a fundamental limitation of both LCA and RCA: neither examines whether the *structure of associations* among beliefs, attitudes, or behaviors differs across groups. In cultural sociology, a core question is not just what orientations people hold, but whether those orientations form coherent ideological schemas — whether political, economic, and cultural positions are tightly bundled together (high constraint) or loosely coupled.
+
+CCA identifies groups of respondents who share a characteristic **correlation matrix** — the same pattern of associations among variables — rather than sharing attribute levels or field positions. A conservative voter is identified not because they hold conservative positions on every item, but because the *co-variation pattern* among their positions matches a recognizable conservative schema. Two people can be in the same CCA class even if they disagree on several individual items, provided their overall correlation pattern is the same.
+
+Four related methods operationalize the pattern-answer to class analysis:
+
+1. **CCA via `corclass`**: directly clusters respondents by similarity of their local correlation matrices.
+2. **Grade-of-Membership (GoM)**: fuzzy membership — individuals belong to multiple classes with partial weights.
+3. **Q-methodology**: factor analysis transposed — factors persons, not variables, to identify types of subjectivity.
+4. **Factor Mixture Models (FMM)**: a mixture model where the factor structure itself differs across latent classes.
+
+## CCA with corclass
+
+```{r cca-simulate}
+set.seed(42)
+n_cca    <- 300
+cca_data <- matrix(sample(1:5, n_cca * 6, replace = TRUE), nrow = n_cca)
+colnames(cca_data) <- paste0("V", 1:6)
+cca_data <- as.data.frame(cca_data)
+
+# Schema A: V1–V3 high, V4–V6 low (first 150 respondents)
+n_a <- n_cca / 2
+cca_data[1:n_a, 1:3]          <- matrix(sample(4:5, n_a * 3, replace = TRUE), nrow = n_a)
+cca_data[1:n_a, 4:6]          <- matrix(sample(1:2, n_a * 3, replace = TRUE), nrow = n_a)
+# Schema B: V1–V3 low, V4–V6 high (last 150 respondents)
+cca_data[(n_a + 1):n_cca, 1:3] <- matrix(sample(1:2, n_a * 3, replace = TRUE), nrow = n_a)
+cca_data[(n_a + 1):n_cca, 4:6] <- matrix(sample(4:5, n_a * 3, replace = TRUE), nrow = n_a)
+
+cat("CCA data structure:\n")
+cat("  Schema A (rows 1-150): V1-V3 high, V4-V6 low\n")
+cat("  Schema B (rows 151-300): V1-V3 low, V4-V6 high\n")
+```
+
+```{r cca-fit}
+set.seed(42)
+cca_result <- cca(cca_data)
+
+# Class assignments
+cca_classes <- cca_result$membership
+true_group  <- c(rep("A", n_a), rep("B", n_a))
+
+# Agreement between CCA and true schema
+agreement_table <- table(
+  `CCA Class`  = factor(cca_classes),
+  `True Schema` = true_group
+)
+
+kbl(agreement_table,
+    caption = "CCA Class Assignment vs. True Correlation Schema") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+
+# Recovery accuracy
+accuracy <- mean(
+  (cca_classes == 1 & true_group == "A") |
+  (cca_classes == 2 & true_group == "B") |
+  (cca_classes == 1 & true_group == "B" & all(cca_classes[1:n_a] == 2)) |
+  (cca_classes == 2 & true_group == "A" & all(cca_classes[1:n_a] == 1))
+)
+cat("\nCCA recovery accuracy:", round(accuracy * 100, 1), "%\n")
+```
+
+```{r cca-correlations, fig.height=5}
+# Inspect within-class correlation patterns
+cor_class1 <- cor(cca_data[cca_classes == 1, ])
+cor_class2 <- cor(cca_data[cca_classes == 2, ])
+
+par(mfrow = c(1, 2))
+corrplot::corrplot(cor_class1, method = "color", title = "Class 1 Correlations",
+                   mar = c(0, 0, 2, 0), tl.col = "black") %||% {
+  cat("Class 1 correlation matrix:\n")
+  print(round(cor_class1, 2))
+}
+
+# Fallback if corrplot unavailable
+tibble(
+  Variable = rep(colnames(cca_data), 2),
+  Class    = rep(c("Class 1", "Class 2"), each = 6),
+  Mean     = c(colMeans(cca_data[cca_classes == 1, ]),
+               colMeans(cca_data[cca_classes == 2, ]))
+) %>%
+  ggplot(aes(x = Variable, y = Mean, fill = Class)) +
+  geom_col(position = "dodge") +
+  scale_fill_brewer(palette = "Set1") +
+  labs(
+    title    = "CCA Class Profiles: Mean Item Scores",
+    subtitle = "Class 1 = Schema A (V1-V3 high); Class 2 = Schema B (V4-V6 high)",
+    x = "Variable", y = "Mean Score"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+## GoM: Fuzzy Class Boundaries
+
+Standard mixture models make **hard** (or sharp posterior) assignments: each person belongs to one class. Grade-of-Membership (GoM) models, developed in biostatistics for comorbidity research, allow **partial membership** — a patient can be "70% metabolic profile, 30% cardiovascular profile." This is not a modeling artifact; it is a substantive claim that pure types are rare and most individuals are mixtures.
+
+In R, we approximate GoM using the posterior probabilities from LCA: individuals with high maximum posterior probability are "pure" class members; those with diffuse posteriors are partial members.
+
+```{r gom-approximation}
+set.seed(42)
+lca3_fresh <- poLCA(
+  cbind(LIEEXAM, LIEPAPER, FRAUD, COPYEXAM) ~ 1,
+  cheating, nclass = 3, nrep = 10, verbose = FALSE
+)
+
+posterior_probs <- lca3_fresh$posterior
+colnames(posterior_probs) <- paste0("Class_", 1:3)
+
+max_prob     <- apply(posterior_probs, 1, max)
+ambivalent_pct <- mean(max_prob < 0.70) * 100
+
+cat(sprintf(
+  "%.1f%% of students are ambiguously classified (max posterior < 0.70)\n",
+  ambivalent_pct
+))
+cat(sprintf(
+  "%.1f%% are 'pure' class members (max posterior > 0.90)\n",
+  mean(max_prob > 0.90) * 100
+))
+
+# Visualise classification uncertainty
+tibble(max_posterior = max_prob) %>%
+  ggplot(aes(x = max_posterior)) +
+  geom_histogram(bins = 30, fill = "#3498db", alpha = 0.85, colour = "white") +
+  geom_vline(xintercept = 0.70, colour = "red",    linewidth = 1, linetype = "dashed") +
+  geom_vline(xintercept = 0.90, colour = "orange", linewidth = 1, linetype = "dotted") +
+  annotate("text", x = 0.67, y = 20, label = "0.70\nThreshold",
+           hjust = 1, colour = "red", size = 3.5) +
+  annotate("text", x = 0.93, y = 20, label = "0.90\nPure",
+           hjust = 0, colour = "orange", size = 3.5) +
+  labs(
+    title    = "Classification Uncertainty: Maximum Posterior Probability",
+    subtitle = "Red = ambiguous threshold (< 0.70); Orange = pure member threshold (> 0.90)",
+    x = "Max Posterior Probability", y = "Count"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+**Interpretation:** High ambivalence (many students below 0.70) suggests that the three-class solution is imposing discrete boundaries on a more continuous underlying distribution. This is not a failure of the model — it is sociologically informative. Academic dishonesty may not cluster into discrete "types" but into a gradation from never to sometimes to always, with many students occupying intermediate positions.
+
+## Q-Methodology Overview
+
+Q-methodology, developed by William Stephenson (1935), inverts the standard factor-analytic design. In standard factor analysis (R-methodology), variables are the unit of analysis and persons are observations. In Q-methodology (Q-mode), **persons are the unit** and statements are the observations. Respondents rank-order a set of statements according to their agreement, producing a "Q-sort." Factor analysis is then applied to the *person-by-person correlation matrix*, recovering groups of respondents who sorted similarly — that is, who hold structurally similar orientations.
+
+In political psychology, Q-methodology has been used to map types of orientation toward climate policy. A researcher might present 40 statements about climate risk, responsibility, and policy, have 50 respondents sort them, and recover 3–5 distinct types of climate subjectivity — not from their individual agree/disagree positions, but from the structural pattern of priorities across statements. Data for replications can be sourced from the **Q Method Archive** at qarchive.org.
+
+```{r q-method-sim}
+set.seed(42)
+n_q          <- 50    # participants
+n_statements <- 20   # Q-statements (climate policy)
+
+# Simulate forced quasi-normal distribution (Q-sort — fixed distribution)
+q_data <- t(apply(matrix(0, n_q, n_statements), 1, function(x) {
+  sample(c(-4, -3, -3, -2, -2, -2, -1, -1, -1, -1,
+            0,  0,  0,  0,  1,  1,  1,  2,  2,  3, 3, 4),
+         n_statements, replace = FALSE)
+}))
+colnames(q_data) <- paste0("S", 1:n_statements)
+
+# Factor-analyze the TRANSPOSED matrix (persons as variables, statements as obs)
+set.seed(42)
+q_fa <- fa(t(q_data), nfactors = 3, fm = "minres", rotate = "varimax")
+
+cat("Q-methodology: 3 types of climate subjectivity extracted\n\n")
+cat("Factor loadings (first 5 participants on each factor):\n")
+cat("Factor 1:", round(q_fa$loadings[1:5, 1], 2), "\n")
+cat("Factor 2:", round(q_fa$loadings[1:5, 2], 2), "\n")
+cat("Factor 3:", round(q_fa$loadings[1:5, 3], 2), "\n")
+cat("\nVariance explained per factor:",
+    round(q_fa$Vaccounted[2, ] * 100, 1), "%\n")
+```
+
+## Factor Mixture Models (Conceptual + lavaan Code)
+
+A **Factor Mixture Model (FMM)** tests whether a measurement model — a factor structure — is the same across latent, unobserved groups. Standard CFA assumes measurement invariance across all respondents. FMM relaxes this: it allows the factor loadings, intercepts, or residual variances to differ across latent classes. If an ability test measures a single *g*-factor for some students but two separable verbal/quantitative factors for others, an FMM would detect this.
+
+```{r fmm-sim}
+set.seed(42)
+n_fmm <- 300
+
+# Group 1: strong g-factor (shared variance dominates)
+group1 <- MASS::mvrnorm(
+  n_fmm / 2,
+  mu    = rep(0, 5),
+  Sigma = matrix(0.6, 5, 5) + diag(0.4, 5)
+)
+
+# Group 2: no general factor (near-independent; tiny residual correlations for convergence)
+group2 <- MASS::mvrnorm(
+  n_fmm / 2,
+  mu    = rep(0, 5),
+  Sigma = matrix(0.05, 5, 5) + diag(0.95, 5)
+)
+
+fmm_data <- as.data.frame(rbind(group1, group2))
+names(fmm_data) <- paste0("V", 1:5)
+fmm_data$true_group <- rep(c("g-dominant", "independent"), each = n_fmm / 2)
+```
+
+```{r fmm-cfa}
+fmm_model <- 'g =~ V1 + V2 + V3 + V4 + V5'
+
+fit_g1 <- cfa(fmm_model,
+              data      = fmm_data[1:(n_fmm / 2), ],
+              estimator = "MLR")
+fit_g2 <- cfa(fmm_model,
+              data      = fmm_data[(n_fmm / 2 + 1):n_fmm, ],
+              estimator = "MLR")
+
+cat("--- Factor Mixture Model: CFA fit by true group ---\n")
+cat("Group 1 (g-dominant)  — CFI:", round(fitMeasures(fit_g1, "cfi"), 3),
+    "  RMSEA:", round(fitMeasures(fit_g1, "rmsea"), 3), "\n")
+cat("Group 2 (independent) — CFI:", round(fitMeasures(fit_g2, "cfi"), 3),
+    "  RMSEA:", round(fitMeasures(fit_g2, "rmsea"), 3), "\n")
+cat("\nInterpretation: If CFI >> 0.95 for Group 1 but << 0.90 for Group 2,\n")
+cat("the same factor model fits one latent group but not the other —\n")
+cat("evidence that a factor mixture model is needed.\n")
+```
+
+**Interpretation:** Group 1 (g-dominant) should show high CFI (≥ 0.95) because the single factor explains the shared covariation. Group 2 (independent variables) should show poor CFI (near or below 0.90) because there is no general factor to extract. A substantial CFI difference across groups — discovered by mixture modeling — indicates that the construct has different dimensionality for different latent subpopulations.
+
+---
+
+# Disciplinary Perspectives
+
+## Criminology: The Moffitt Typology
+
+The Moffitt (1993) two-pathway model, demonstrated with LCA above, remains one of the most replicated findings in developmental criminology. The life-course persistent pathway corresponds to a small minority (3–8% in most samples) with neuropsychological risk factors and continuous antisocial behavior. LCA is used in criminology to identify homogeneous risk groups for targeted intervention.
+
+## Public Health: Comorbidity Profiles
+
+In chronic disease epidemiology, patients rarely have a single condition. GoM models have been applied to identify multimorbidity profiles — patterns of co-occurring conditions — where a patient can be "70% metabolic syndrome profile" (obesity, hypertension, type 2 diabetes) and "30% cardiovascular disease profile." This partial membership is clinically meaningful: it changes which primary care pathway is appropriate. Standard LCA with hard assignment may force artificial choices.
+
+## Political Science: Voter Typologies
+
+The Pew Research Center's 9-type political typology (2021) combines deliberative focus groups, expert review, and a national survey — with LCA as the final assignment mechanism. The key insight is that neither party identification nor a single liberal-conservative scale captures the full heterogeneity of American political orientations. Populist right and establishment conservative voters occupy different LCA classes even if they share party identification. The typology has been used to understand coalition fragility in electoral politics.
+
+## Sociology: Precarity in Labor Markets
+
+Using the National Longitudinal Survey of Youth (NLSY97), sociologists have used LCA to identify employment trajectory classes: stable full-time, intermittent part-time, persistently NEET (not in education, employment, or training), and late-starting stable. These classes predict health, family formation, and civic engagement outcomes in ways that a continuous income variable cannot — demonstrating that qualitative employment experiences, not just income levels, structure life chances.
+
+## Marketing and Communication: Audience Segmentation
+
+Commercial audience segmentation uses the same LCA machinery — same software, same BIC selection — but with different theoretical vocabulary. "Segments" are latent classes. "Personas" are profile descriptions. The marketing industry's use of LCA underscores that the statistical method is theory-agnostic: the epistemological stakes lie in what you claim the classes *are*, not in the algorithm.
+
+---
+
+# Exercises
+
+**Exercise 1.** Run LCA with k = 2, 3, and 4 on the `cheating` dataset. For each solution, report: (a) BIC, (b) Gsq/df, and (c) entropy. Which k is preferred under each criterion? Do the criteria agree? Interpret the winning class solution substantively: give each class a name and describe what it tells us about academic dishonesty.
+
+> *Hint:* Use `compute_entropy()` as defined in this module. Look at the item-response probabilities — which items most cleanly separate the classes?
+
+**Exercise 2.** Run LPA on `pisaUSA15` for k = 2, 3, and 4. Plot the profiles for each solution. What do the latent profiles mean for science education policy? Which solution is most interpretable, and why might interpretability be a criterion alongside BIC?
+
+> *Hint:* Use `get_fit()` to compare BIC and entropy. Use `get_estimates()` to extract means for plotting.
+
+**Exercise 3.** Re-run the MCA and k-means on `social_space` with k = 4 clusters. How do the four classes differ from the three-class solution? What does the extra class capture? Is it a genuine class position or a statistical artifact?
+
+> *Hint:* Use `fviz_cluster()` with `centers = 4`. Compare the class profiles on the original variables using `group_by(class_rca) %>% summarise(across(where(is.numeric), mean))`.
+
+**Exercise 4.** Simulate a GoM scenario: create 500 individuals where 60% are clearly in one class (max posterior > 0.85) and 40% are ambivalent (max posterior 0.5–0.7). You can achieve this by fitting an LCA to a dataset with two very distinct subgroups (high separation) and a third "in between" group. Plot the distribution and interpret: what does high ambivalence mean for this social phenomenon? When is ambivalence substantively interesting versus a modeling problem?
+
+> *Hint:* Use `poLCA.simdata()` with carefully chosen probabilities to generate a dataset where one class is hard to separate.
+
+**Exercise 5.** Read the abstract of Savage et al. (2013), "A New Model of Social Class? Findings from the BBC Great British Class Survey Experiment." What are the seven classes? Could a standard three-class LCA have recovered them? Why or why not? What aspects of Bourdieusian class theory are captured by the MCA approach that LCA cannot represent?
+
+> *Hint:* Think about the difference between attribute bundles (LCA) and relational positions (MCA). The Elite class is defined partly by its distinctness from everyone else — is that a property of the Elite's attributes alone?
+
+**Exercise 6.** Using the `bfi` dataset from the `psych` package, fit a one-factor CFA model to the five Neuroticism items (`N1`, `N2`, `N3`, `N4`, `N5`) separately for gender = 1 and gender = 2. Compare CFI and RMSEA. Do the two groups have the same factor structure? What would it mean substantively if Neuroticism is a better-fitting construct for one gender than the other?
+
+> *Hint:* Use `cfa()` with `estimator = "MLR"`. Access fit measures with `fitMeasures()`. Use `lavTestLRT()` — NOT `anova()` — to formally compare nested models.
+
+---
+
+# Further Reading
+
+- Nylund-Gibson, K. & Choi, A. Y. (2018). Ten frequently asked questions about latent class analysis. *Translational Issues in Psychological Science*. [doi:10.1037/tps0000176](https://doi.org/10.1037/tps0000176)
+- Boutyline, A. (2017). Improving the measurement of shared cultural schemas with Correlational Class Analysis. *Sociological Science*. [sociologicalscience.com](https://sociologicalscience.com/articles-v4-15-353/)
+- Savage, M., et al. (2013). A New Model of Social Class? *Sociology*, 47(2), 219–250. [doi:10.1177/0038038513481128](https://doi.org/10.1177/0038038513481128)
+- Moffitt, T. E. (1993). Adolescence-limited and life-course-persistent antisocial behavior. *Psychological Review*, 100(4), 674–701. [doi:10.1037/0033-295X.100.4.674](https://doi.org/10.1037/0033-295X.100.4.674)
+- Linzer, D. A. & Lewis, J. B. (2011). poLCA: An R Package for Polytomous Variable Latent Class Analysis. *Journal of Statistical Software*, 42(10). [jstatsoft.org/v42/i10](https://www.jstatsoft.org/v42/i10)
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```

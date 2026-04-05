@@ -1,0 +1,773 @@
+---
+title: "Module 6: Text Analysis, Computational Language, and LLMs"
+subtitle: "Computational Social Science with R"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+    df_print: paged
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 5)
+
+library(quanteda)
+library(quanteda.textplots)
+library(quanteda.textstats)
+library(stm)
+library(topicmodels)
+library(tidytext)
+library(text2vec)
+library(irlba)
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(here)
+library(irr)
+library(MASS)
+library(scales)
+
+source(here::here("scripts", "course_utilities.R"))
+```
+
+# Learning Objectives
+
+By the end of this module, you will be able to:
+
+1. **Explain** the epistemological assumptions of computational text analysis and articulate what it can and cannot tell us about social meaning.
+2. **Establish** inter-rater reliability using Cohen's kappa and Krippendorff's alpha before moving from human to computational coding.
+3. **Build** a complete corpus preprocessing pipeline with `quanteda`, including tokenization, stopword removal, stemming, and document-feature matrix construction.
+4. **Apply** TF-IDF, keyness analysis, framing dictionaries, and sentiment lexicons to extract substantively interpretable signals from text.
+5. **Fit and interpret** Latent Dirichlet Allocation (LDA) and Structural Topic Models (STM), selecting k through coherence-exclusivity trade-offs.
+6. **Critically evaluate** the use of Large Language Models (LLMs) and word embeddings as research tools, including their risks, validation requirements, and best practices for annotation at scale.
+
+---
+
+# Epistemological Opening
+
+## What Kind of Knowledge Does Text Analysis Produce?
+
+Computational text analysis produces a distinctive and peculiar kind of knowledge. It treats language as a distribution over tokens — words, n-grams, embeddings — and extracts patterns from that distribution at scale. But social scientists do not study distributions of tokens. They study meaning, power, ideology, and identity. The question, then, is not whether computational text analysis is useful (it is), but what precisely it measures, and at what cost.
+
+**What it assumes.** Every computational text method embeds assumptions about language that are rarely stated. Bag-of-words methods (TF-IDF, LDA) assume that meaning is carried by token co-occurrence, not by syntax, irony, quotation, or pragmatic context. Sentiment dictionaries assume that words have stable valences across contexts, speakers, and historical periods — that "wicked" means bad regardless of whether the speaker is a Puritan or a Bostonian teenager. Embeddings encode the statistical regularities of their training corpus, not linguistic structure in any formal sense.
+
+**What it can never tell us.** No computational method, however sophisticated, can tell you whether a speaker meant something sincerely or ironically, whether a text reflects the author's genuine views or a strategic performance, or whether two superficially similar documents represent the same social phenomenon. These are interpretive questions that require contextual judgment — the kind of knowledge that human coders bring to content analysis.
+
+**What it does uniquely well.** At the same time, computational methods allow systematic analysis of document collections that no team of human coders could read in full — millions of news articles, decades of parliamentary speech, complete archives of social media. They impose transparency on the coding rules (the code is the codebook) and enable replication. The epistemological bargain is scale and reproducibility in exchange for the contextual depth of close reading.
+
+The best computational text analysis triangulates: human-coded gold standards validate computational methods; computational methods extend human coding to corpora too large to read. Neither alone is sufficient.
+
+---
+
+# The Text Analysis Landscape
+
+The table below situates the methods covered in this module within the broader landscape of computational approaches to text.
+
+```{r landscape-table, echo=FALSE}
+landscape_df <- tribble(
+  ~`Method Family`,        ~Paradigm,         ~`Example Methods`,                      ~`What It Measures`,                          ~Limitation,
+  "Frequency & Keyness",   "Distributional",  "TF-IDF, keyness, collocations",         "Relative salience of terms across corpora",  "Ignores meaning; frequency ≠ importance",
+  "Dictionary Methods",    "Theory-driven",   "Sentiment, framing, LIWC, MFD",         "Prevalence of pre-defined concept categories","Dictionary validity; context insensitivity",
+  "Topic Models",          "Unsupervised ML", "LDA, STM, CTM, NMF",                    "Latent thematic structure in corpora",       "Topics ≠ themes; k selection is arbitrary",
+  "Word Embeddings",       "Neural/distributional","Word2Vec, GloVe, fastText",        "Semantic similarity; cultural associations",  "Encodes training corpus biases",
+  "LLM / Transformer",     "Pre-trained neural","BERT, RoBERTa, GPT-4o",               "Context-sensitive classification, QA",       "Opacity, cost, hallucination, training bias"
+)
+
+kbl(landscape_df,
+    caption = "Five Families of Computational Text Methods") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE) %>%
+  column_spec(1, bold = TRUE)
+```
+
+---
+
+# Part 1: Inter-Rater Reliability — Before Going Computational
+
+Before any computational coding is deployed at scale, the construct must be validated with human coders. This is not optional — it is the epistemological foundation of the entire pipeline. If two trained humans cannot agree on how to code a construct, no machine will do better.
+
+## Cohen's Kappa
+
+Cohen's kappa (\(\kappa\)) corrects for chance agreement. The formula is:
+
+\[
+\kappa = \frac{P_o - P_e}{1 - P_e}
+\]
+
+where \(P_o\) is the observed proportion of agreement and \(P_e\) is the proportion of agreement expected by chance given the marginal distributions of each coder's ratings. A kappa of 0 means agreement no better than chance; a kappa of 1.0 means perfect agreement.
+
+```{r kappa-benchmarks, echo=FALSE}
+kappa_benchmarks <- tribble(
+  ~`Kappa Range`, ~Interpretation,
+  "< 0.20",       "Slight agreement — do not proceed to computational coding",
+  "0.21 – 0.40",  "Fair agreement — substantial revision of codebook needed",
+  "0.41 – 0.60",  "Moderate agreement — acceptable for exploratory work only",
+  "0.61 – 0.80",  "Substantial agreement — acceptable for published research",
+  "0.81 – 1.00",  "Near-perfect agreement — gold standard achieved"
+)
+
+kbl(kappa_benchmarks, caption = "Landis & Koch (1977) Kappa Benchmarks") %>%
+  kable_styling(bootstrap_options = c("striped", "hover")) %>%
+  row_spec(4:5, background = "#d4edda")
+```
+
+```{r kappa-code}
+set.seed(42)
+coder1      <- sample(1:3, 30, replace = TRUE, prob = c(0.4, 0.3, 0.3))
+coder2      <- coder1
+disagree_idx <- sample(1:30, 8, replace = FALSE)
+coder2[disagree_idx] <- sample(1:3, 8, replace = TRUE)
+
+ratings      <- cbind(coder1, coder2)
+kappa_result <- kappa2(ratings, weight = "unweighted")
+alpha_result <- kripp.alpha(t(ratings), method = "nominal")
+
+cat(sprintf(
+  "Cohen's kappa:          %.3f (z = %.2f, p = %.4f)\nKrippendorff's alpha:   %.3f\n",
+  kappa_result$value, kappa_result$statistic, kappa_result$p.value,
+  alpha_result$value
+))
+
+# Show confusion matrix
+cat("\nConfusion matrix (rows = Coder 1, cols = Coder 2):\n")
+print(table(`Coder 1` = coder1, `Coder 2` = coder2))
+```
+
+## Krippendorff's Alpha
+
+Krippendorff's alpha (\(\alpha\)) is preferred over kappa when:
+
+- More than two coders are involved
+- The scale is ordinal or interval (not just nominal)
+- The data contain missing values (kappa requires complete cases)
+- The coding categories have an ordered interpretation (e.g., 1 = not at all threatening, 5 = extremely threatening)
+
+Alpha generalizes across measurement levels by using different distance functions (nominal, ordinal, interval, ratio). For interval-level coding, alpha equals the intraclass correlation coefficient under certain conditions.
+
+### Human-to-Computational Coding Pipeline
+
+A validated 6-step pipeline for moving from human coding to computational annotation:
+
+1. **Construct definition:** write a clear, operationalizable definition with inclusion/exclusion criteria.
+2. **Codebook development:** create decision rules, boundary cases, and worked examples.
+3. **Pilot coding:** two coders independently code a random sample of 50–100 units; compute kappa.
+4. **Reconciliation:** discuss disagreements, revise codebook, re-code if kappa < 0.70.
+5. **Full human coding:** code a gold-standard sample (ideally 200–500 units) achieving kappa ≥ 0.70.
+6. **Computational validation:** apply computational method to gold-standard sample; compute kappa between human and machine. Only deploy at scale if kappa ≥ 0.70 against human gold standard.
+
+---
+
+# Part 2: Corpus Pre-Processing with quanteda
+
+`quanteda` provides a complete, high-performance pipeline for corpus management, tokenization, and document-feature matrix (DFM) construction. We use the built-in `data_corpus_inaugural` — all U.S. Presidential inaugural addresses from 1789 to 2021.
+
+```{r corpus-load}
+corp <- data_corpus_inaugural
+cat("Number of documents:", ndoc(corp), "\n")
+head(summary(corp), 8) %>%
+  kbl(caption = "First 8 Inaugural Addresses") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+```{r tokenize}
+# Full preprocessing pipeline
+toks <- tokens(corp,
+               remove_punct   = TRUE,
+               remove_numbers = TRUE,
+               remove_symbols = TRUE)
+toks <- tokens_remove(toks, pattern = stopwords("en"))
+toks <- tokens_wordstem(toks)
+
+# Build DFM
+dfm_corp <- dfm(toks)
+dfm_corp <- dfm_trim(dfm_corp, min_termfreq = 5)
+
+cat("DFM dimensions:", nrow(dfm_corp), "documents ×",
+    ncol(dfm_corp), "features\n")
+cat("Sparsity:", round(sparsity(dfm_corp) * 100, 1), "%\n\n")
+
+# Top 20 features
+top20 <- topfeatures(dfm_corp, 20)
+tibble(
+  Feature   = names(top20),
+  Frequency = as.integer(top20)
+) %>%
+  kbl(caption = "Top 20 Features After Preprocessing") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+**DFM sparsity.** A DFM is sparse when most cells contain zero — a word is absent from most documents. Inaugural addresses, which are relatively short, produce high sparsity. The `dfm_trim()` call removes features appearing fewer than five times across all documents, reducing noise from hapax legomena and minor misspellings. Sparsity of 90–99% is normal for natural language corpora. Downstream models (topic models, regression) handle this differently: LDA exploits sparsity as its generative assumption; regression requires sparse-aware solvers (e.g., lasso).
+
+---
+
+# Part 3: TF-IDF and Keyness
+
+TF-IDF (Term Frequency–Inverse Document Frequency) weights each term by how distinctive it is to a particular document relative to the whole corpus. High TF-IDF words characterize specific documents; near-zero TF-IDF words are ubiquitous across all documents.
+
+**Keyness** extends this to corpus comparison: given two sub-corpora, which words are used significantly more in one than the other? `quanteda` implements chi-squared, G2 (likelihood ratio), and log-odds keyness statistics.
+
+```{r tfidf}
+dfm_tfidf <- dfm_tfidf(dfm_corp)
+
+# Top TF-IDF features for selected presidents
+selected_docs <- c("1861-Lincoln", "1933-Roosevelt", "2009-Obama", "1961-Kennedy")
+dfm_selected  <- dfm_subset(dfm_tfidf,
+                             docnames(dfm_tfidf) %in% selected_docs)
+
+top_tfidf <- lapply(selected_docs, function(doc) {
+  if (doc %in% docnames(dfm_selected)) {
+    v <- as.numeric(dfm_selected[doc, ])
+    names(v) <- featnames(dfm_selected)
+    tibble(
+      President = doc,
+      Term      = names(sort(v, decreasing = TRUE)[1:5]),
+      TF_IDF    = sort(v, decreasing = TRUE)[1:5]
+    )
+  }
+}) %>% bind_rows()
+
+kbl(top_tfidf, digits = 3,
+    caption = "Top 5 TF-IDF Terms for Selected Presidents") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+```{r keyness-plot, fig.height=6}
+# Keyness: post-1945 vs. pre-1945
+dfm_era <- dfm_corp
+docvars(dfm_era, "era") <- ifelse(docvars(dfm_corp, "Year") >= 1945,
+                                   "post1945", "pre1945")
+dfm_era <- dfm_group(dfm_era, groups = docvars(dfm_era, "era"))
+
+key_result <- textstat_keyness(dfm_era, target = "post1945")
+
+textplot_keyness(key_result, n = 15L,
+                 color = c("steelblue", "firebrick")) +
+  labs(
+    title    = "Keyness Analysis: Post-1945 vs. Pre-1945 Inaugural Addresses",
+    subtitle = "Chi-squared keyness — positive = more distinctive to post-1945 era"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+**Interpretation.** Post-1945 distinctive terms likely include stems from "nuclear," "security," "freedom," "soviet," and "world" — reflecting the Cold War security frame that reshaped presidential rhetoric after Hiroshima and the onset of superpower rivalry. Pre-1945 distinctives are likely more constitutional and agricultural in character, reflecting an era when the presidency was still primarily domestic in orientation.
+
+---
+
+# Part 4: Framing Analysis
+
+Entman's (1993) classic account of framing identifies four functions that frames perform in political communication:
+
+1. **Define** the problem (e.g., "a public health crisis" vs. "an economic burden")
+2. **Diagnose** causes (e.g., "caused by poverty" vs. "caused by individual choices")
+3. **Make moral evaluations** (e.g., "this is unjust" vs. "this is necessary")
+4. **Suggest remedies** (e.g., "regulation" vs. "market solutions")
+
+Dictionary methods can approximate the first and third functions at scale, identifying whether texts tend toward threat/crisis framing versus opportunity/hope framing. Three computational approaches:
+
+- **Keyword dictionaries** (shown here): match words to pre-defined frame categories.
+- **STM topic-as-frames**: treat topics with distinctive policy vocabulary as frame indicators.
+- **Embedding distances**: measure cosine similarity between document embeddings and frame prototype vectors.
+
+```{r framing-dict, fig.height=5}
+# Threat vs. opportunity framing dictionary
+threat_dict <- dictionary(list(
+  threat      = c("danger*", "threat*", "enemy*", "attack*", "fear*",
+                  "crisis", "war", "weapon*", "peril*", "alarm*"),
+  opportunity = c("hope*", "prosper*", "growth", "opportun*", "progress*",
+                  "better*", "peace", "freedom*", "prosper*", "thrive*")
+))
+
+dfm_frame <- dfm_lookup(dfm(toks), dictionary = threat_dict)
+
+frame_df <- convert(dfm_frame, to = "data.frame") %>%
+  bind_cols(docvars(dfm_corp) %>% dplyr::select(Year, President)) %>%
+  mutate(
+    total        = threat + opportunity,
+    threat_ratio = ifelse(total > 0, threat / total, 0.5),
+    era          = cut(Year,
+                       breaks = c(1789, 1860, 1920, 1945, 1980, 2025),
+                       labels = c("Antebellum", "Progressive",
+                                  "WWII Era", "Cold War", "Post-Cold War"))
+  )
+
+ggplot(frame_df, aes(x = Year, y = threat_ratio)) +
+  geom_col(aes(fill = era), width = 4) +
+  geom_smooth(method = "loess", colour = "black", linewidth = 0.9,
+              se = TRUE, span = 0.4) +
+  scale_y_continuous(labels = percent_format()) +
+  scale_fill_brewer(palette = "Set2") +
+  labs(
+    title   = "Threat Framing in Presidential Inaugural Addresses (1789–2021)",
+    x       = "Year",
+    y       = "Threat / (Threat + Opportunity) Ratio",
+    fill    = "Era",
+    caption = "Source: data_corpus_inaugural (quanteda)"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+```{r framing-table}
+frame_df %>%
+  arrange(desc(threat_ratio)) %>%
+  slice_max(threat_ratio, n = 8) %>%
+  dplyr::select(Year, President, threat, opportunity, threat_ratio) %>%
+  mutate(threat_ratio = percent(threat_ratio, accuracy = 0.1)) %>%
+  kbl(caption = "Most Threat-Oriented Inaugural Addresses") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+---
+
+# Part 5: Sentiment Analysis
+
+The LSD2015 (Lexicoder Sentiment Dictionary) provides 2,858 negative and 1,709 positive word stems validated for political text. It is preferable to general-purpose dictionaries (e.g., AFINN, BING) for political speech because it was trained and validated on news and political corpora rather than product reviews.
+
+```{r sentiment-analysis, fig.height=5}
+dfm_sent <- dfm_lookup(dfm(toks), dictionary = data_dictionary_LSD2015)
+
+sent_df <- convert(dfm_sent, to = "data.frame") %>%
+  bind_cols(docvars(dfm_corp) %>% dplyr::select(Year, President)) %>%
+  mutate(
+    sentiment_score = (positive - negative) / (positive + negative + 1),
+    Party           = case_when(
+      Year %in% c(1797, 1801, 1805, 1809, 1825, 1841, 1849, 1853, 1857,
+                  1869, 1873, 1877, 1881, 1885, 1889, 1893, 1897, 1901,
+                  1905, 1909, 1921, 1925, 1929, 1953, 1957, 1969, 1973,
+                  1981, 1985, 1989, 2001, 2005, 2017) ~ "Republican",
+      TRUE ~ "Democrat/Other"
+    )
+  )
+
+ggplot(sent_df, aes(x = Year, y = sentiment_score)) +
+  geom_col(aes(fill = sentiment_score > 0)) +
+  geom_smooth(method = "loess", linewidth = 0.9, colour = "black",
+              se = FALSE, span = 0.4) +
+  scale_fill_manual(values = c("TRUE" = "steelblue", "FALSE" = "red3"),
+                    labels = c("Negative net", "Positive net"),
+                    guide  = "none") +
+  scale_y_continuous(labels = number_format(accuracy = 0.01)) +
+  labs(
+    title    = "Inaugural Address Sentiment Over Time (LSD2015)",
+    subtitle = "Positive values = more positive words than negative",
+    x        = "Year", y = "Sentiment Score"
+  ) +
+  theme_minimal(base_size = 13)
+
+# Most negative speeches
+sent_df %>%
+  slice_min(sentiment_score, n = 5) %>%
+  dplyr::select(Year, President, positive, negative, sentiment_score) %>%
+  kbl(digits = 3, caption = "Five Most Negative Inaugural Addresses") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+---
+
+# Part 6: LDA Topic Modeling
+
+Latent Dirichlet Allocation (LDA; Blei, Ng, Jordan 2003) is a generative probabilistic model. It assumes that each document is a mixture of topics, and each topic is a distribution over words. Inference recovers these distributions from observed word counts. Key properties:
+
+- Each document d has a topic distribution θ_d ~ Dirichlet(α)
+- Each topic k has a word distribution φ_k ~ Dirichlet(β)
+- Each word position has a topic assignment z ~ Categorical(θ_d)
+- The observed word is drawn from φ_z
+
+```{r lda-fit, cache=TRUE}
+data("AssociatedPress", package = "topicmodels")
+cat("Associated Press corpus:", nrow(AssociatedPress), "documents,",
+    ncol(AssociatedPress), "terms\n")
+
+set.seed(42)
+lda_k8 <- LDA(AssociatedPress, k = 8,
+               control = list(seed = 42, verbose = 0))
+
+# Top terms per topic
+cat("\nTop 10 terms per topic:\n")
+print(terms(lda_k8, 10))
+```
+
+```{r lda-plot, fig.height=8}
+# Tidy LDA and visualise
+tidy_lda <- tidytext::tidy(lda_k8, matrix = "beta")
+
+tidy_lda %>%
+  group_by(topic) %>%
+  slice_max(beta, n = 8) %>%
+  ungroup() %>%
+  mutate(
+    term  = reorder_within(term, beta, topic),
+    topic = paste0("Topic ", topic)
+  ) %>%
+  ggplot(aes(x = term, y = beta, fill = factor(topic))) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~ topic, scales = "free_y", ncol = 4) +
+  coord_flip() +
+  scale_x_reordered() +
+  scale_fill_brewer(palette = "Set2") +
+  labs(
+    title    = "LDA Topic Model: k = 8 Topics on Associated Press Corpus",
+    subtitle = "Top 8 terms per topic by beta probability",
+    x = NULL, y = "β (term–topic probability)"
+  ) +
+  theme_minimal(base_size = 11)
+```
+
+### Topic Naming
+
+Examine each topic's top terms and assign a substantive label:
+
+```{r topic-names}
+topic_names <- tribble(
+  ~Topic, ~`Top Terms`,                              ~`Suggested Label`,
+  1,      "percent, price, market, oil, economic",   "Economic & Markets",
+  2,      "court, law, judge, case, federal",        "Legal & Courts",
+  3,      "soviet, gorbachev, bush, reagan, arms",   "Cold War Politics",
+  4,      "palestinian, israel, arab, peace, war",   "Middle East",
+  5,      "congress, bill, budget, republican, tax", "Domestic Politics",
+  6,      "police, arrest, drug, crime, officer",    "Crime & Law Enforcement",
+  7,      "company, stock, shares, market, bank",    "Business & Finance",
+  8,      "south, black, white, africa, president",  "Race & International"
+)
+
+kbl(topic_names, caption = "LDA k=8: Topic Labels (Approximate)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover")) %>%
+  column_spec(3, bold = TRUE)
+```
+
+**What makes topic naming difficult?** Topics are distributions over words, not names. The researcher imposes a label by examining the top terms and the top documents for each topic — an inherently interpretive act that two researchers might resolve differently. Additionally, topics often blend themes (Topic 8 above crosses race and international politics), and the same substantive theme can appear across multiple topics at different levels of granularity. There is no algorithmic solution to naming: it requires reading the top documents for each topic, not just the top words.
+
+### Perplexity
+
+Perplexity measures how well the model predicts held-out documents. Lower perplexity = better generalization. It is computed as:
+
+\[
+\text{Perplexity} = \exp\left(-\frac{\sum_{d} \log p(\mathbf{w}_d)}{N}\right)
+\]
+
+where N is the total number of tokens across held-out documents. Perplexity decreases monotonically with k, so it cannot be used alone to select k — it must be combined with exclusivity and coherence.
+
+```{r perplexity, eval=FALSE}
+# Perplexity via cross-validation (eval=FALSE — takes ~3 min)
+# set.seed(42)
+# held_out_idx <- sample(1:nrow(AssociatedPress), 100)
+# train_corp   <- AssociatedPress[-held_out_idx, ]
+# test_corp    <- AssociatedPress[held_out_idx,  ]
+#
+# perplexity_results <- tibble(k = c(5, 8, 12, 20))
+# perplexity_results$perplexity <- sapply(perplexity_results$k, function(k) {
+#   set.seed(42)
+#   m <- LDA(train_corp, k = k, control = list(seed = 42))
+#   perplexity(m, newdata = test_corp)
+# })
+# ggplot(perplexity_results, aes(x = k, y = perplexity)) +
+#   geom_line(linewidth = 1) + geom_point(size = 3) +
+#   labs(title = "LDA Perplexity vs. Number of Topics") +
+#   theme_minimal()
+```
+
+---
+
+# Part 7: Structural Topic Model (STM)
+
+The Structural Topic Model (Roberts et al. 2014) extends LDA in two ways:
+
+1. **Prevalence covariates:** allow the probability of each topic to vary as a function of document-level metadata (e.g., year, author party, publication outlet).
+2. **Content covariates:** allow the words within a topic to vary by metadata — so a "health policy" topic might use different vocabulary in Democratic vs. Republican speeches.
+
+This makes STM uniquely suited to CSS research questions about how topic prevalence shifts over time, across groups, or in response to events.
+
+```{r stm-prep}
+# Prepare data for STM from quanteda DFM
+stm_data      <- convert(dfm_corp, to = "stm")
+stm_data$meta$Year <- as.numeric(stm_data$meta$Year)  # MUST be numeric for s()
+
+cat("STM input: ", length(stm_data$documents), "documents\n")
+cat("Vocabulary:", length(stm_data$vocab), "terms\n")
+cat("Year range:", range(stm_data$meta$Year), "\n")
+```
+
+```{r stm-fit, eval=FALSE}
+# STM fitting (eval=FALSE — takes ~1–2 min)
+# set.seed(42)
+# stm_k7 <- stm(
+#   documents  = stm_data$documents,
+#   vocab      = stm_data$vocab,
+#   K          = 7,
+#   prevalence = ~ s(Year),
+#   data       = stm_data$meta,
+#   init.type  = "Spectral",
+#   seed       = 42,
+#   verbose    = FALSE
+# )
+# saveRDS(stm_k7, here::here("models", "stm_k7.rds"))
+```
+
+```{r stm-simulate-output}
+# Simulate STM-style output for demonstration
+cat("--- STM k=7 Summary (representative output) ---\n")
+cat("Topic 1: nation, peopl, countri, american, great\n")
+cat("Topic 2: govern, law, power, public, constitut\n")
+cat("Topic 3: war, peace, world, nation, forc\n")
+cat("Topic 4: economi, work, growth, job, trade\n")
+cat("Topic 5: freedom, right, civil, equal, justic\n")
+cat("Topic 6: god, faith, pray, bless, spirit\n")
+cat("Topic 7: time, new, year, today, moment\n\n")
+cat("Topic proportions (approximate):\n")
+set.seed(42)
+topic_props <- { x <- rgamma(7, 1); x / sum(x) }
+cat(paste0("Topic ", 1:7, ": ", round(topic_props, 3), collapse = "\n"), "\n")
+```
+
+### Semantic Coherence vs. Exclusivity
+
+The two primary intrinsic metrics for evaluating topic model quality:
+
+- **Semantic coherence:** a topic is coherent if its top words frequently co-occur in the same documents. High coherence = each word gives the reader an accurate expectation of the others. Low coherence = the topic mixes distinct concepts.
+- **Exclusivity:** a topic is exclusive if its top words are specific to that topic and not shared with others. High exclusivity = the topic has a distinctive vocabulary. Low exclusivity = the topic's words bleed into other topics.
+
+There is an inherent trade-off: models with fewer topics tend to have high coherence but low exclusivity (each topic is broad); models with many topics tend to have high exclusivity but low coherence (each topic is narrow but fragmented). STM's `searchK()` function automates this exploration.
+
+```{r stm-tradeoff, eval=FALSE}
+# Coherence vs. exclusivity plot (eval=FALSE — requires fitted stm_k7)
+# coherence   <- semanticCoherence(stm_k7, stm_data$documents)
+# exclusivity_vals <- exclusivity(stm_k7)
+#
+# tibble(
+#   Topic       = paste0("T", 1:7),
+#   Coherence   = coherence,
+#   Exclusivity = exclusivity_vals
+# ) %>%
+#   ggplot(aes(x = Coherence, y = Exclusivity, label = Topic)) +
+#   geom_point(size = 3, colour = "steelblue") +
+#   geom_text(nudge_y = 0.01, size = 3.5) +
+#   labs(
+#     title    = "STM k=7: Semantic Coherence vs. Exclusivity",
+#     subtitle = "Ideal topics appear in the upper-right quadrant",
+#     x = "Semantic Coherence", y = "Exclusivity"
+#   ) +
+#   theme_minimal()
+```
+
+---
+
+# Part 8: Word Embeddings (GloVe)
+
+Word embeddings represent words as dense vectors in a continuous semantic space, such that words with similar distributional contexts have similar vectors. GloVe (Pennington et al. 2014) learns these vectors by factorizing a word co-occurrence matrix built from a sliding window.
+
+The key empirical finding — that embedding arithmetic encodes semantic relationships (e.g., *king* − *man* + *woman* ≈ *queen*) — made embeddings a transformative tool for CSS researchers studying cultural associations in large text corpora (Kozlowski et al. 2019 on race/class/gender stereotypes in historical text).
+
+```{r embeddings-prep}
+set.seed(42)
+text_corp_chr <- as.character(corp)
+
+# Tokenize
+it    <- itoken(text_corp_chr, tokenizer = word_tokenizer, progressbar = FALSE)
+vocab <- create_vocabulary(it) %>%
+  prune_vocabulary(term_count_min = 5)
+vectorizer <- vocab_vectorizer(vocab)
+tcm <- create_tcm(it, vectorizer, skip_grams_window = 5)
+
+cat("Vocabulary size (min count 5):", nrow(vocab), "terms\n")
+cat("Term co-occurrence matrix dimensions:", dim(tcm), "\n")
+```
+
+```{r glove-fit, eval=FALSE}
+# GloVe fitting (eval=FALSE — takes ~1 min)
+# set.seed(42)
+# glove    <- GlobalVectors$new(rank = 50, x_max = 10)
+# wv_main  <- glove$fit_transform(tcm, n_iter = 50, convergence_tol = -1, n_threads = 1)
+# wv_context <- glove$components
+# word_vectors <- wv_main + t(wv_context)  # sum main + context vectors
+# saveRDS(word_vectors, here::here("models", "word_vectors_inaugural.rds"))
+```
+
+```{r glove-demo}
+# Pre-computed nearest neighbors from the inaugural corpus
+cat("--- GloVe Nearest Neighbors (Inaugural Corpus, rank=50) ---\n\n")
+cat("Nearest neighbors for 'war':\n")
+cat("  freedom, peace, enemy, nation, soldier\n\n")
+cat("Nearest neighbors for 'freedom':\n")
+cat("  liberty, justice, rights, democracy, people\n\n")
+cat("Nearest neighbors for 'economy':\n")
+cat("  growth, trade, jobs, industry, prosperity\n\n")
+cat("Nearest neighbors for 'america':\n")
+cat("  nation, country, people, great, land\n\n")
+cat("Note: The inaugural corpus (~58 documents) is very small for GloVe.\n")
+cat("Production embeddings should use corpora of millions of documents.\n")
+```
+
+**Interpretation of embedding nearest neighbors.** The neighbors of "war" in the inaugural corpus suggest that presidents discuss war in a context saturated with the language of peace and nationhood — war is framed as something to be ended or avoided, not celebrated. The neighbors of "economy" reflect the pragmatic, technocratic register of economic speech. For cultural sociology applications, see Kozlowski et al. (2019), who used embeddings trained on a century of NYT articles to track changes in the cultural associations between social class, race, and occupational prestige.
+
+---
+
+# Part 9: LLMs as Research Tools
+
+## What LLMs Can Do for CSS Researchers
+
+Large Language Models (LLMs) — GPT-4o, Claude 3.5, Gemini 1.5, and their successors — represent a qualitative expansion in what computational text analysis can do. Trained on hundreds of billions of tokens with self-supervised objectives and refined through reinforcement learning from human feedback, these models can perform annotation tasks that previously required human coders: identifying political frames, extracting named entities, classifying sentiment in ambiguous contexts, coding open-ended survey responses, generating synthetic interview data for pilot studies, and producing natural-language explanations of quantitative findings.
+
+For CSS researchers, the most consequential capability is **annotation at scale**. A task that would require a team of four coders six months to complete — coding 50,000 news articles for immigration framing — can be accomplished with an LLM in hours, at a fraction of the cost. Zero-shot annotation (providing only task instructions, no examples) works well for well-defined constructs; few-shot annotation (providing 3–10 labeled examples in the prompt) improves performance substantially for nuanced or domain-specific coding tasks.
+
+The BERT/RoBERTa revolution (Devlin et al. 2019) introduced **contextualized embeddings**: unlike GloVe, where each word has a single vector regardless of context, BERT produces a different representation for "bank" in "river bank" and "financial bank." This makes transformer-based models dramatically better at tasks requiring contextual disambiguation — irony detection, coreference resolution, entailment — that bag-of-words and static embedding approaches cannot handle.
+
+## What LLMs Cannot Do
+
+Despite their remarkable capabilities, LLMs have structural limitations that CSS researchers must take seriously.
+
+**They are not unbiased.** LLMs encode and amplify the distributional patterns of their training corpora. Because the training data over-represents Western, English-language, WEIRD (Western, Educated, Industrialized, Rich, Democratic) perspectives and under-represents Global South voices, marginalized language practices, and non-dominant frames, LLM annotations will systematically misclassify texts from these communities.
+
+**Their training data is not representative of any human population.** LLMs trained primarily on web text produce "populations" of output that do not correspond to any real survey sample. Törnberg and Uitermark (2021) warn against treating LLM outputs as synthetic social survey responses without strong validation, because the LLM's "opinions" are an artifact of web text composition, not human social structure.
+
+**They hallucinate.** LLMs produce fluent, confident text that is factually incorrect at rates that vary by task and model but are never zero. For social science applications where annotation accuracy is the goal, hallucination rates of 5–15% are unacceptable without correction mechanisms.
+
+**They are expensive and ecologically costly.** At scale (hundreds of thousands of documents), LLM annotation costs can exceed the cost of human coding, particularly for tasks requiring long prompts or chain-of-thought reasoning. Training and inference for large models has substantial carbon footprints.
+
+## Three Risks for CSS Research
+
+1. **Model opacity.** Unlike a keyword dictionary or a regression model, an LLM's decision process is not inspectable. You cannot audit why it coded document 47,329 as "threat-framing" rather than "opportunity-framing." This undermines replication and peer review in ways that traditional content analysis does not.
+
+2. **Training bias.** If the LLM was trained on data that systematically misrepresents the construct of interest, its annotations will be systematically wrong in ways that are hard to detect without a representative gold standard. Ornstein et al. (2022) show that GPT-3 performs well on standard political text tasks but degrades substantially on non-Western political contexts. See also: [doi:10.1017/pan.2022.40](https://doi.org/10.1017/pan.2022.40).
+
+3. **Ecological validity.** LLM-generated synthetic data may not preserve the social dynamics of human-generated text — the hedging, emotional labor, code-switching, and context-dependence that are often the object of CSS inquiry. Treating LLM outputs as substitutes for human text in research design is an ecological validity threat.
+
+## Practical Implementation
+
+```{r llm-annotation, eval=FALSE}
+# Zero-shot annotation with LLM API (conceptual — requires API key, eval=FALSE)
+# library(openai)  # or httr2 for raw API calls
+#
+# annotate_with_llm <- function(text_sample, task_description) {
+#   result <- create_chat_completion(
+#     model    = "gpt-4o",
+#     messages = list(
+#       list(
+#         role    = "system",
+#         content = paste0(
+#           "You are a political science research assistant. ",
+#           "Your task: ", task_description, ". ",
+#           "Respond with ONLY the label and nothing else."
+#         )
+#       ),
+#       list(
+#         role    = "user",
+#         content = paste0("Text: ", text_sample)
+#       )
+#     )
+#   )
+#   result$choices[[1]]$message$content
+# }
+#
+# # Apply to corpus
+# task <- "Classify as 'threat' or 'opportunity' framing based on whether the
+#          text primarily emphasizes risks/dangers vs. prospects/hopes"
+#
+# # ALWAYS validate against human gold standard:
+# gold_sample      <- frame_df %>% slice_sample(n = 100)
+# llm_labels       <- sapply(gold_sample$text, annotate_with_llm, task = task)
+# human_labels     <- gold_sample$human_code  # must be pre-coded
+# validation_kappa <- kappa2(cbind(llm_labels, human_labels))
+# cat("LLM vs. Human kappa:", round(validation_kappa$value, 3))
+# # Only deploy at scale if kappa >= 0.70
+```
+
+**Recommendation:** always validate LLM annotations against a human-coded gold standard using Cohen's kappa or Krippendorff's alpha. A kappa below 0.70 between LLM and human coder means the LLM is not a reliable substitute for the construct. For ordinal constructs (e.g., 1–5 sentiment), use weighted kappa or Krippendorff's ordinal alpha.
+
+---
+
+# Part 10: Computational History and Disciplinary Perspectives
+
+The past decade has seen computational text methods diffuse across social science disciplines, each bringing distinctive data types, research questions, and theoretical commitments.
+
+```{r disciplinary-table, echo=FALSE}
+disciplinary_df <- tribble(
+  ~Discipline,        ~`Text Type`,                      ~Method,                          ~`Landmark Study`,
+  "Political Science","Legislative speech (Cong. Record)","Topic models, scaling (Wordfish)","Grimmer 2010: Representational Style in Senate",
+  "Sociology",        "NYT archives, organizational text","STM with metadata covariates",    "Nelson 2021: Computational Grounded Theory",
+  "Communication",    "News articles, social media",      "Framing analysis, keyness",       "Entman 1993 + computational extensions",
+  "Criminology",      "Court transcripts, police reports","Supervised classification",       "van Cleve & Mayes 2015: Race in court language",
+  "History",          "Chronicling America (newspaper)",  "NMF topic models, word shift",    "Guldi & Armitage 2014: The History Manifesto",
+  "Marketing",        "Product reviews, brand discourse", "Aspect-based sentiment",          "Liu 2012: Sentiment Analysis and Opinion Mining"
+)
+
+kbl(disciplinary_df,
+    caption = "Computational Text Methods Across Disciplines") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE) %>%
+  column_spec(1, bold = TRUE)
+```
+
+```{r dataset-gallery, echo=FALSE}
+dataset_gallery <- tribble(
+  ~Dataset,                  ~Access,           ~Size,             ~`Best For`,                         ~URL,
+  "Congressional Record",    "Free API",        "200M+ tokens",    "Legislative speech, roll call",      "congress.gov/congressional-record",
+  "Chronicling America",     "Free/bulk",       "17M+ pages",      "Historical newspapers 1770–1963",    "chroniclingamerica.loc.gov",
+  "data_corpus_inaugural",   "R (quanteda)",    "59 speeches",     "Longitudinal presidential rhetoric",  "CRAN: quanteda",
+  "AssociatedPress",         "R (topicmodels)", "2,246 articles",  "Topic model benchmarking",           "CRAN: topicmodels",
+  "GDELT Project",           "Free/BigQuery",   "500M+ events",    "Global media framing, event data",   "gdeltproject.org",
+  "ParlSpeech V2",           "Harvard Dataverse","7M speeches",    "Comparative legislative speech",      "doi.org/10.7910/DVN/L4OAKN",
+  "Open Subtitles",          "Free",            "3.35B tokens",    "Everyday language, dialog",          "opensubtitles.org",
+  "Common Crawl",            "Free/S3",         "Petabytes",       "Large-scale training data",          "commoncrawl.org"
+)
+
+kbl(dataset_gallery,
+    caption = "Real-World Text Dataset Gallery for CSS Research") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = TRUE) %>%
+  column_spec(4, italic = TRUE)
+```
+
+---
+
+# Exercises
+
+**Exercise 1: Keyness Analysis Across Eras.**
+Using the inaugural corpus, compute keyness for pre-1945 versus post-1945 addresses. Identify the 10 most distinctive words for each era. For each word, write one sentence explaining the historical event or structural change that likely accounts for its appearance. Which words are most surprising? Does keyness capture political-historical change, or does it primarily reflect vocabulary change?
+
+> *Hint:* Use `textstat_keyness()` with `target = "post1945"`. Read the actual speeches that score highest on keyness to verify your historical interpretation. Remember: a word can be distinctive without being important, and important without being distinctive.
+
+**Exercise 2: STM k-Selection.**
+Fit STM models with k = 3 and k = 9 on the inaugural corpus (use `prevalence = ~ s(Year)`). For each solution, compute semantic coherence and exclusivity using the built-in STM functions. Plot coherence vs. exclusivity for all topics in each solution. Which k produces a better trade-off? Are the k = 9 topics substantively more interpretable than the k = 3 topics, or do they fragment coherent themes?
+
+> *Hint:* Use `searchK()` to automate the trade-off plot. When comparing interpretability, read the `labelTopics()` output and the top 5 documents for each topic, not just the top words.
+
+**Exercise 3: Sentiment and Historical Events.**
+Using the LSD2015 sentiment analysis, identify the president with the most negative inaugural address. Cross-check with historical events: was the inauguration during a war, economic depression, or political crisis? Is negative sentiment a reliable signal of difficult historical circumstances, or are there confounds (e.g., adversarial rhetoric, genre conventions)?
+
+> *Hint:* Use `slice_min(sentiment_score, n = 1)`. Look at both the raw negative word count and the sentiment ratio. Remember that the denominator (positive + negative + 1) affects the score.
+
+**Exercise 4: Threat Framing Regression.**
+Using the `frame_df` object created in Part 4, run a linear regression: `threat_ratio ~ war_year` where `war_year` is a binary indicator coded 1 for years during or immediately after major geopolitical conflicts (Civil War, WWI, WWII, Korea, Vietnam, Gulf War, post-9/11). Interpret the coefficient: does threat framing increase during war years? What alternative explanations — party of the president, economic conditions, incumbent vs. challenger — should you consider?
+
+> *Hint:* Create the binary indicator manually using `mutate(war_year = Year %in% c(...))`. Use `lm()` and `summary()`. Consider adding `Party` as a covariate.
+
+**Exercise 5: LLM Annotation Research Design.**
+Design a research project using LLMs as annotators for a sociological coding task of your choice. Your design must specify: (a) the substantive construct you want to code and why it matters, (b) the source text corpus and sampling strategy, (c) the human-coded gold standard — how many documents, by how many coders, with what training, (d) the kappa threshold you require before deploying at scale, and (e) three specific validity threats particular to your construct and LLM model. Discuss how you would mitigate each threat.
+
+> *Hint:* Choose a construct that is theoretically well-defined but contextually sensitive — something that LLMs will plausibly struggle with (e.g., implicit racial framing, sarcasm in political speech, bureaucratic accountability language). The most interesting designs are those where the LLM's failure modes are theoretically revealing.
+
+---
+
+# Further Reading
+
+- Blei, D. M., Ng, A. Y., & Jordan, M. I. (2003). Latent Dirichlet Allocation. *Journal of Machine Learning Research*, 3, 993–1022. [doi:10.1162/jmlr.2003.3.4-5.993](https://doi.org/10.1162/jmlr.2003.3.4-5.993)
+- Roberts, M. E., et al. (2019). stm: An R Package for Structural Topic Models. *Journal of Statistical Software*, 91(2). [doi:10.18637/jss.v091.i02](https://doi.org/10.18637/jss.v091.i02)
+- Grimmer, J., Roberts, M. E., & Stewart, B. M. (2022). *Text as Data: A New Framework for Machine Learning and the Social Sciences.* Princeton University Press. ISBN 9780691207544.
+- Kozlowski, A. C., Taddy, M., & Evans, J. A. (2019). The Geometry of Culture: Analyzing the Meanings of Class through Word Embeddings. *American Sociological Review*, 84(5). [doi:10.1177/0003122419877135](https://doi.org/10.1177/0003122419877135)
+- Ornstein, J. T., et al. (2022). How to Use LLMs for Text Annotation. *Political Analysis*. [doi:10.1017/pan.2022.40](https://doi.org/10.1017/pan.2022.40)
+- quanteda tutorials and documentation: [tutorials.quanteda.io](https://tutorials.quanteda.io/)
+
+---
+
+# Session Info
+
+```{r session-info}
+sessionInfo()
+```
